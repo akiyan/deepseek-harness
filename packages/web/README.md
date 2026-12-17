@@ -30,6 +30,7 @@ Six packages play the web roles; the subsystem reference owns the exhaustive voc
 | [`web-search-deepseek/`](web-search-deepseek/README.md) | Searches through DeepSeek Messages | registers on `ctx.web` |
 | [`web-deepseek-api/`](web-deepseek-api/README.md) | Searches and fetches pages through the DeepSeek Search and Fetch APIs | registers on `ctx.web` |
 | [`web-ollama-api/`](web-ollama-api/README.md) | Searches and fetches pages through Ollama Cloud | registers on `ctx.web` |
+| [`web-search-exa/`](web-search-exa/README.md) | Searches through Exa | registers on `ctx.web` |
 | [`web-fetch-http/`](web-fetch-http/README.md) | Fetches HTTP(S) pages anonymously | registers on `ctx.web` |
 | [`tool-web/`](tool-web/README.md) | Exposes `web_search` and `web_fetch` to the model | registers on `ctx.tools` |
 

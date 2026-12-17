@@ -5,10 +5,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
 import type { ConversationConfig } from '../types.ts'
 import type { ISessions, SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
-import { IconPaperclipOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconPaperclipOutlineRegular, isMobileDevice } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createSnapshotStore, type BoundActions } from '@deepseek-ai/dsh-client-store'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only service and declaration merges used by this assembly.
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -23,8 +24,8 @@ import { collapseWhitespaceRule, trimWhitespaceRule } from './user-text/whitespa
 import type { ConversationFocus, ConversationFocusKind, ViewTab } from './contract/views.ts'
 import { inputBarChildren } from './contract/slots.ts'
 import type {
-  ComposerBarInjected, ConversationInjected, ConversationSessionHeaderInjected, ConversationShellInjected,
-  ConversationSessionInjected, DraftFileUploads, UserTextInjected,
+  ConversationInjected, ConversationSessionHeaderInjected, ConversationShellInjected,
+  ConversationSessionInjected, DraftFileUploads, InputBarInjected, UserTextInjected,
 } from './contract/slots.ts'
 import type { InputNotice } from './contract/input.ts'
 import type { ReferenceInsert } from './contract/draft-editor.ts'
@@ -41,6 +42,12 @@ import { ComposerSubmissionPolicy } from './input/submission-policy.ts'
 import { queueDockEntry } from './queue/QueueDock.tsx'
 import { EnterBehaviorRow } from './settings/EnterBehaviorRow.tsx'
 import type { EnterBehaviorRowInjected } from './settings/EnterBehaviorRow.tsx'
+import { MobileEnterRow, type MobileEnterRowInjected } from './settings/MobileEnterRow.tsx'
+import { MOBILE_ENTER_LOCALES } from './settings/mobile-enter-locales.ts'
+import { createMobileEnterPreference, MOBILE_ENTER_STORAGE_KEY } from './settings/mobile-enter-preference.ts'
+import { PromptSuggestionRow } from './settings/PromptSuggestionRow.tsx'
+import type { PromptSuggestionRowInjected, PromptSuggestionSettings } from './settings/PromptSuggestionRow.tsx'
+import { PROMPT_SUGGESTION_SETTINGS_LOCALES } from './settings/prompt-suggestion-locales.ts'
 import { ConversationRoot } from './skeleton/ConversationRoot.tsx'
 import { ConversationContent } from './skeleton/ConversationContent.tsx'
 import { ConversationPanel } from './skeleton/ConversationPanel.tsx'
@@ -58,6 +65,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Conversation shell, composer, queue, and dock copy. */
     conversation: ConversationKey
+    /** akiyan plugin settings copy for the mobile Enter preference. */
+    'settings.mobileEnter': keyof typeof MOBILE_ENTER_LOCALES.en
+    /** akiyan plugin settings copy for the next-message preference. */
+    'settings.promptSuggestion': keyof typeof PROMPT_SUGGESTION_SETTINGS_LOCALES.en
   }
 }
 
@@ -89,6 +100,12 @@ const ABSENT_LEXICON = {
 }
 const ABSENT_MENU_LAUNCHER = {
   getSnapshot: (): string | null => null,
+  subscribe: () => () => {},
+}
+const TRIGGER_MENU_OPEN = { open: true } as const
+const TRIGGER_MENU_CLOSED = { open: false } as const
+const ABSENT_TRIGGER_MENU = {
+  getSnapshot: () => TRIGGER_MENU_CLOSED,
   subscribe: () => () => {},
 }
 const EMPTY_FILE_UPLOADS: DraftFileUploads = {}
@@ -206,6 +223,76 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     }),
   }, EnterBehaviorRow))
 
+  const mobileEnter = createMobileEnterPreference()
+  if (typeof window !== 'undefined') {
+    ctx.effect(() => {
+      const onStorage = (event: StorageEvent): void => {
+        if (event.key === null || event.key === MOBILE_ENTER_STORAGE_KEY) mobileEnter.refresh()
+      }
+      window.addEventListener('storage', onStorage)
+      return () => { window.removeEventListener('storage', onStorage) }
+    }, 'ui-conversation: mobile Enter storage')
+  }
+  ctx.effect(() => ctx.locale.register('settings.mobileEnter', MOBILE_ENTER_LOCALES))
+  const tMobileEnter = ctx.locale.bind('settings.mobileEnter')
+  ctx.slots.inject('plugins.akiyan', () => ctx.slots.register({
+    name: 'plugins.akiyan',
+    id: 'composer-mobile-enter',
+    order: 24,
+    label: () => tMobileEnter('title'),
+    locale: 'settings.mobileEnter',
+    inject: (): MobileEnterRowInjected => ({
+      hooks: { mobileEnterSends: mobileEnter.enabled },
+      setEnabled: mobileEnter.setEnabled,
+    }),
+  }, MobileEnterRow))
+
+  const suggestionSettings = ctx.configForms.get<PromptSuggestionSettings>('session-controller')
+  const promptSuggestionsEnabled = {
+    getSnapshot: () => suggestionSettings.getSnapshot().value?.promptSuggestionsEnabled === true,
+    subscribe: (listener: () => void) => suggestionSettings.subscribe(listener),
+  }
+  ctx.effect(() => ctx.locale.register('settings.promptSuggestion', PROMPT_SUGGESTION_SETTINGS_LOCALES))
+  const tSuggestion = ctx.locale.bind('settings.promptSuggestion')
+  ctx.effect(() => {
+    let unregister: (() => void) | undefined
+    const sync = (): void => {
+      // A Client may be deployed before the Host supports this setting. Both
+      // accepted booleans expose the page; a saved off value must not hide it.
+      const { status, value } = suggestionSettings.getSnapshot()
+      if (status !== 'ready' || typeof value?.promptSuggestionsEnabled !== 'boolean') {
+        unregister?.()
+        unregister = undefined
+      } else {
+        unregister ??= slots.inject('plugins.akiyan', () => slots.register({
+          name: 'plugins.akiyan',
+          id: 'composer-prompt-suggestions',
+          order: 23,
+          label: () => tSuggestion('title'),
+          locale: 'settings.promptSuggestion',
+          inject: (): PromptSuggestionRowInjected => ({
+            hooks: { suggestionSettings },
+            setEnabled: enabled => suggestionSettings.set('promptSuggestionsEnabled', enabled),
+          }),
+        }, PromptSuggestionRow))
+      }
+    }
+    const unsubscribe = suggestionSettings.subscribe(sync)
+    sync()
+    return () => { unsubscribe(); unregister?.() }
+  }, 'ui-conversation: prompt suggestion settings page')
+
+  // The optional Remote must not make the resident composer unavailable to another embedding.
+  let suggestPrompt: ((sessionId: SessionId, turnEndSeq: SessionSeq, signal: AbortSignal) => Promise<string | null>) | undefined
+  ctx.inject(['remote', 'remote.session'], (child) => {
+    suggestPrompt = async (sessionId, turnEndSeq, signal) => {
+      if (!promptSuggestionsEnabled.getSnapshot() || typeof child.remote.session.suggestPrompt !== 'function') return null
+      const result = await child.remote.session.suggestPrompt({ sessionId, turnEndSeq }, signal)
+      return result.ok ? result.value : null
+    }
+    child.effect(() => () => { suggestPrompt = undefined })
+  })
+
   const viewTabs = (): ViewTab[] => {
     const tabs: ViewTab[] = []
     for (const entry of slots.entries('conversation.view')) {
@@ -270,8 +357,6 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
   const stopShortcut = createSnapshotStore<readonly string[]>([])
   ctx.inject(['shortcuts'], (scope) => {
     const fixedInputs: readonly ShortcutFixedCommand[] = [
-      { id: 'fixed.send' as ShortcutCommandId, label: () => t('input.send'), keys: ['Enter'],
-        bindings: [{ code: 'Enter', modifiers: [] }], group: 'input' },
       { id: 'fixed.newline' as ShortcutCommandId, label: () => t('shortcut.newline'),
         keys: scope.shortcuts.describeBinding({ code: 'Enter', modifiers: ['shift'] }).keys,
         bindings: [{ code: 'Enter', modifiers: ['shift'] }], group: 'input' },
@@ -283,6 +368,17 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       { id: 'fixed.mention' as ShortcutCommandId, label: () => t('shortcut.mention'), keys: ['@'],
         bindings: [{ code: 'Digit2', modifiers: ['shift'] }], group: 'input' },
     ]
+    scope.effect(() => {
+      const mobile = isMobileDevice()
+      const register = () => scope.shortcuts.registerFixed({
+        id: 'fixed.send' as ShortcutCommandId,
+        label: () => t(mobile && !mobileEnter.enabled.getSnapshot() ? 'shortcut.newline' : 'input.send'),
+        keys: ['Enter'], bindings: [{ code: 'Enter', modifiers: [] }], group: 'input',
+      })
+      let off = register()
+      const unsubscribe = mobile ? mobileEnter.enabled.subscribe(() => { off(); off = register() }) : undefined
+      return () => { unsubscribe?.(); off() }
+    }, 'ui-conversation: fixed Enter key')
     for (const command of fixedInputs) {
       scope.effect(() => scope.shortcuts.registerFixed(command), `ui-conversation: ${command.id}`)
     }
@@ -478,7 +574,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     name: 'conversation.composer.bar',
     locale: NS,
     children: inputBarChildren,
-    inject: (sessionId: SessionId | undefined): ComposerBarInjected => {
+    inject: (sessionId: SessionId | undefined): InputBarInjected => {
       if (sessionId === undefined) {
         return {
           registerFileIntake: fileIntake,
@@ -493,16 +589,29 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
           hooks: {
             stopShortcut,
             busyEnter: submissionPolicy.busyEnter,
+            mobileEnterSends: mobileEnter.enabled,
             fileUploads: ABSENT_FILE_UPLOADS,
             notices: ABSENT_NOTICES,
             lexicon: ABSENT_LEXICON,
             menuLauncher: ABSENT_MENU_LAUNCHER,
+            triggerMenu: ABSENT_TRIGGER_MENU,
+            promptSuggestionsEnabled,
           },
         }
       }
       const conversation = concreteConversation(ctx)
       const shell = inputHub.shell(sessionId)
       const inputTriggers = inputHub.inputTriggers(sessionId)
+      const isPromptTriggerMenuOpen = (): boolean => inputTriggers !== undefined
+        && (inputTriggers.launcher.getSnapshot() !== null || inputTriggers.menu?.getSnapshot().open === true)
+      const triggerMenu = inputTriggers === undefined ? ABSENT_TRIGGER_MENU : {
+        getSnapshot: () => isPromptTriggerMenuOpen() ? TRIGGER_MENU_OPEN : TRIGGER_MENU_CLOSED,
+        subscribe: (listener: () => void) => {
+          const offLauncher = inputTriggers.launcher.subscribe(listener)
+          const offMenu = inputTriggers.menu?.subscribe(listener)
+          return () => { offMenu?.(); offLauncher() }
+        },
+      }
       const bridge = hostPathBridge()
       return {
         registerFileIntake: fileIntake,
@@ -570,13 +679,18 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
           },
         stop: () => { stop(sessionId) },
         retry: (failureSeq) => { inputHub.retry(sessionId, failureSeq) },
+        requestPromptSuggestion: (turnEndSeq, signal) => suggestPrompt?.(sessionId, turnEndSeq, signal) ?? Promise.resolve(null),
+        isPromptTriggerMenuOpen,
         hooks: {
           stopShortcut,
           busyEnter: submissionPolicy.busyEnter,
+          mobileEnterSends: mobileEnter.enabled,
           fileUploads: conversation.fileUploads,
           notices: shell.notices,
           lexicon: shell.lexicon,
           menuLauncher: inputTriggers?.launcher ?? ABSENT_MENU_LAUNCHER,
+          triggerMenu,
+          promptSuggestionsEnabled,
         },
       }
     },

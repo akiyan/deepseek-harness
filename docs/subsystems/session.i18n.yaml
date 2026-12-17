@@ -71,6 +71,9 @@
 /sessions/durability-contract:
   en: 62e3e4fbcba292a3
   zh: cb6dcaf531621e85
+/sessions/next-message-suggestion-request:
+  en: 9d7e722c5efbe2b4
+  zh: 7840385aa1719c7a
 /sessions/session-log-upload-exclusions:
   en: cfe3323aade972be
   zh: 8423b490c47c5013

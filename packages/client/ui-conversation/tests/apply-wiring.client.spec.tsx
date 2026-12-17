@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
 import { syncedConfig } from '@deepseek-ai/dsh-client-test-runtime'
 import { apply as applyMenus, inject as injectMenus } from '@deepseek-ai/dsh-client-ui-context-menu/client'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   SlotTestRuntime, stubConfigForm, usePinnedBrowserLanguages,
 } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import type { ShortcutFixedCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
+import * as uiPrimitives from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { apply, inject, type ConversationShellInjected, type ViewTab } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { InputBarInjected } from '../src/client/contract/slots.ts'
+import type { MobileEnterRowInjected } from '../src/client/settings/MobileEnterRow.tsx'
+import { MOBILE_ENTER_STORAGE_KEY } from '../src/client/settings/mobile-enter-preference.ts'
 
 usePinnedBrowserLanguages('zh-CN')
 
@@ -23,21 +28,33 @@ async function bench(options: { declareConversation?: boolean } = {}) {
     }),
     openSession: vi.fn(),
   } as never)
-  runtime.ctx.provide('configForms', { developerTools: { enabled: developerTools }, get: () => stubConfigForm().scope } as never)
+  const suggestionSettings = stubConfigForm<{ promptSuggestionsEnabled: boolean }>()
+  const getConfig = vi.fn((id: string) => id === 'session-controller' ? suggestionSettings.scope : stubConfigForm().scope)
+  runtime.ctx.provide('configForms', { developerTools: { enabled: developerTools }, get: getConfig } as never)
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
-  runtime.ctx.provide('shortcuts', { catalog: createSnapshotStore([]) })
+  const fixed = new Map<string, Omit<ShortcutFixedCommand, 'label'> & { label: string }>()
+  runtime.ctx.provide('shortcuts', {
+    catalog: createSnapshotStore([]),
+    describeBinding: () => ({ keys: [] }),
+    registerFixed(command: ShortcutFixedCommand) {
+      fixed.set(command.id, { ...command, label: command.label() })
+      return () => { fixed.delete(command.id) }
+    },
+    observeFixedInput: () => () => {},
+  })
   await runtime.mount({ inject: [...injectMenus], apply: applyMenus }, syncedConfig({ resolutionTimeoutMs: 1000 }))
   if (options.declareConversation !== false) {
     await runtime.root.declare({
       'main': { kind: 'keyed', scope: 'root' },
       'settings.general.group.interaction.item': { kind: 'list', scope: 'root' },
+      'plugins.akiyan': { kind: 'list', scope: 'root' },
     }, (_props: { renderSlot?: unknown }) => null)
   }
   const feature = await runtime.mount({ inject: [...inject], apply }, syncedConfig({ busyEnter: 'queue', maxConcurrentFileUploads: 2 }))
   if (options.declareConversation !== false) runtime.renderRoot()
-  return { runtime, feature, developerTools }
+  return { runtime, feature, developerTools, suggestionSettings, getConfig, fixed }
 }
 
 function entry(
@@ -137,6 +154,58 @@ describe('target-neutral Conversation apply wiring', () => {
     expect(b.runtime.slots.entries('settings.general.group.interaction.item').map(row => row.options.id))
       .toEqual(['composer-enter'])
     await b.runtime.dispose()
+  })
+
+  it('exposes the prompt-suggestion setting only in akiyan Plugins, even when previously set to off', async () => {
+    const b = await bench()
+    expect(b.getConfig).toHaveBeenCalledWith('session-controller')
+    const ids = () => b.runtime.slots.entries('plugins.akiyan').map(row => row.options.id)
+    expect(ids()).toEqual(['composer-mobile-enter'])
+    b.suggestionSettings.publish({ status: 'ready', value: { promptSuggestionsEnabled: false }, writable: true })
+    await vi.waitFor(() => {
+      expect(ids()).toEqual(['composer-prompt-suggestions', 'composer-mobile-enter'])
+    })
+    b.suggestionSettings.publish({ status: 'unavailable' })
+    await vi.waitFor(() => { expect(ids()).toEqual(['composer-mobile-enter']) })
+    await b.runtime.dispose()
+  })
+
+  it('shares mobile Enter with the composer and follows changes from other tabs only while mounted', async () => {
+    const device = vi.spyOn(uiPrimitives, 'isMobileDevice').mockReturnValue(true)
+    onTestFinished(() => { device.mockRestore() })
+    const b = await bench()
+    try {
+      const row = b.runtime.slots.entries('plugins.akiyan').find(entry => entry.options.id === 'composer-mobile-enter')!
+      const composer = b.runtime.slots.entries('conversation.composer.bar')[0]!
+      const setting = row.inject!() as MobileEnterRowInjected & Record<string, unknown>
+      const source = (composer.inject!() as InputBarInjected & Record<string, unknown>).hooks.mobileEnterSends
+      expect(source).toBe(setting.hooks.mobileEnterSends)
+      expect(source.getSnapshot()).toBe(false)
+      expect(b.fixed.get('fixed.send')).toMatchObject({ label: '换行', keys: ['Enter'] })
+      expect(setting.setEnabled(true)).toBe(true)
+      expect(source.getSnapshot()).toBe(true)
+      expect(b.fixed.get('fixed.send')).toMatchObject({ label: '发送消息', bindings: [{ code: 'Enter', modifiers: [] }] })
+
+      localStorage.removeItem(MOBILE_ENTER_STORAGE_KEY)
+      window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated' }))
+      expect(source.getSnapshot()).toBe(true)
+      window.dispatchEvent(new StorageEvent('storage', { key: MOBILE_ENTER_STORAGE_KEY }))
+      expect(source.getSnapshot()).toBe(false)
+      setting.setEnabled(true)
+      localStorage.clear()
+      window.dispatchEvent(new StorageEvent('storage'))
+      expect(source.getSnapshot()).toBe(false)
+
+      await b.feature.dispose()
+      expect(b.runtime.slots.entries('plugins.akiyan')).toHaveLength(0)
+      expect(b.fixed.has('fixed.send')).toBe(false)
+      localStorage.setItem(MOBILE_ENTER_STORAGE_KEY, 'true')
+      window.dispatchEvent(new StorageEvent('storage', { key: MOBILE_ENTER_STORAGE_KEY }))
+      expect(source.getSnapshot()).toBe(false)
+    } finally {
+      localStorage.removeItem(MOBILE_ENTER_STORAGE_KEY)
+      await b.runtime.dispose()
+    }
   })
 
   it('binds a cached locale-aware View roster only to its shell entries', async () => {

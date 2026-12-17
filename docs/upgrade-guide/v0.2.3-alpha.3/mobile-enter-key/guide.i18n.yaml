@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.3/mobile-enter-key/guide.md
+/:
+  en: 9f2c8238fff1e893
+  zh: 3cdba77e71f73d05
+/mobile-enter-inserts-a-line-break-by-default:
+  en: 9295f7cd234a0366
+  zh: 0abe6fa56bf909db
+/mobile-enter-inserts-a-line-break-by-default/change:
+  en: 8d044b6e65393d02
+  zh: d230fdfd76595312
+/mobile-enter-inserts-a-line-break-by-default/migration:
+  en: cbae42a3413d3b93
+  zh: 65cfd440bc7ca325

@@ -24,14 +24,26 @@
   en: 6dc37e28790f1069
   zh: d765819d3d4259fc
 /session-controller/configuration:
-  en: e5cde0b8bfa8dc81
-  zh: 066dac75f8a4a4a9
+  en: 45db297a0230617a
+  zh: 84924061b95ddc70
 /session-controller/model-experience:
-  en: 30b917bf822bb4df
-  zh: b0b023b5b526c317
-/session-controller/model-experience/kv-cache-effect:
-  en: 22fc0c9dbedd3bb6
-  zh: fad040ca55fd0e0a
+  en: 215e7ba838619b7b
+  zh: cc5aa3ddb9389ad5
+/session-controller/model-experience/automatic-next-message-suggestions:
+  en: 3c89a9480b1fb43a
+  zh: f14386519ef60da2
+/session-controller/model-experience/automatic-next-message-suggestions/what-the-model-sees:
+  en: fc12234a3f6ae0d9
+  zh: 39dd84d62ad8d270
+/session-controller/model-experience/automatic-next-message-suggestions/what-the-model-sees/system-prompt:
+  en: e97ff80dd6f763b4
+  zh: 91a088359a7fbc3e
+/session-controller/model-experience/automatic-next-message-suggestions/token-effect:
+  en: 811b50f0594361ce
+  zh: c15a90ecdba80815
+/session-controller/model-experience/automatic-next-message-suggestions/kv-cache-effect:
+  en: c25d7491c10047f6
+  zh: 353a7cecb4db759e
 /session-controller/known-limitations-and-deferred-work:
   en: 23bc3db43e84daa6
   zh: 0242338ac7bd24fa

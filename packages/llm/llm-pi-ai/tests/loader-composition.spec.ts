@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import LlmRuntime, { createMessage, createUserMessage, userAgent } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createMessage, createUserMessage, ReasoningEffortId, userAgent } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
@@ -41,8 +41,8 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-/** Boot the dormant composition: a bare `llm-pi-ai` row with no config at all. */
-async function loadComposition(): Promise<{ ctx: Context; settingsPath: string }> {
+/** Boot the dormant route composition, optionally enabling upstream ChatGPT login. */
+async function loadComposition(chatGptSignIn = false): Promise<{ ctx: Context; settingsPath: string }> {
   root = await mkdtemp(join(tmpdir(), 'dsh-pi-composition-'))
   await writeFile(join(root, '.credentials.yaml'), 'version: 1\nrefs:\n  PI_COMPOSITION_KEY: key-from-store\n', { mode: 0o600 })
 
@@ -59,6 +59,7 @@ async function loadComposition(): Promise<{ ctx: Context; settingsPath: string }
     "  name: '@deepseek-ai/dsh-authorization'",
     '- id: llm-pi-ai',
     "  name: '@deepseek-ai/dsh-llm-pi-ai'",
+    ...chatGptSignIn ? ['  config:', '    chatGptSignIn: true'] : [],
     '',
   ].join('\n'))
 
@@ -79,6 +80,22 @@ async function loadComposition(): Promise<{ ctx: Context; settingsPath: string }
 }
 
 describe('llm-pi-ai real dormant composition', () => {
+  it('keeps the ChatGPT plan flow and OpenAI API-key flow separate in the YAML composition', async () => {
+    const { ctx } = await loadComposition(true)
+    expect(ctx.authorization.describe(recordKeyFor('openai-codex'))?.methods).toEqual([
+      { id: 'oauth', label: 'OpenAI (ChatGPT plan)' },
+    ])
+    expect(ctx.authorization.describe(recordKeyFor('openai'))?.methods.map(method => method.id)).toEqual(['oauth', 'api-key'])
+    await ctx.credentials.modifyRecord(recordKeyFor('openai'), async () => ({ kind: 'api-key', key: 'test-api-key' }))
+    await ctx.credentials.modifyRecord(recordKeyFor('openai-codex'), async () => ({
+      kind: 'grant', payload: { type: 'oauth', access: 'test-access', refresh: 'test-refresh', expires: 1 },
+    }))
+    await ctx.credentials.deleteRecord(recordKeyFor('openai-codex'))
+    expect(await ctx.credentials.readRecord(recordKeyFor('openai'))).toEqual({ kind: 'api-key', key: 'test-api-key' })
+    expect(ctx.llm.listConfigurableProviders().map(entry => entry.provider)).toContain('sakura-ai-engine')
+    expect(ctx.llm.listConfigurableProviders().map(entry => entry.provider)).not.toContain('chatgpt')
+  })
+
   it('dispatches header contributors through the Loader-mounted adapter', async () => {
     const server = await mockServer([{ events: textEvents }])
     const { ctx, settingsPath } = await loadComposition()
@@ -141,6 +158,40 @@ describe('llm-pi-ai real dormant composition', () => {
     // not supply, so the route offers only its key login.
     expect(methods('openai')).toEqual(['api-key'])
     expect(methods('anthropic')).toEqual(['oauth', 'api-key'])
+  })
+
+  it('sends Sakura Chat Completions with tools and the selected effort after a settings patch', async () => {
+    vi.stubEnv('PI_COMPOSITION_KEY', '')
+    const server = await mockServer([{ events: textEvents }])
+    const { ctx, settingsPath } = await loadComposition()
+    const provider = 'sakura-ai-engine'
+    const model = 'preview/DeepSeek-V4.1-Flash-1017'
+    await writeFile(settingsPath, [
+      '- id: llm-pi-ai', '  config:', '    providers:', `      ${provider}:`,
+      '        apiKeyEnv: PI_COMPOSITION_KEY', `        baseURL: ${server.url}/v1`, '',
+    ].join('\n'))
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(entry => entry.id)).toEqual([provider])
+    }, { timeout: 5000 })
+
+    const result = await assemble(ctx, {
+      provider,
+      model,
+      system: 'Use tools when needed.',
+      messages: [createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } })],
+      tools: [{ name: 'echo', description: 'Echo text', parameters: { type: 'object', properties: {} } }],
+      reasoningEffort: ReasoningEffortId('xhigh'),
+    })
+    expect(result.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    expect(server.paths).toEqual(['/v1/chat/completions'])
+    expect(server.headers[0]?.authorization).toBe('Bearer key-from-store')
+    expect(server.requests[0]).toMatchObject({
+      model,
+      max_tokens: 32_000,
+      reasoning_effort: 'xhigh',
+      messages: [{ role: 'system', content: 'Use tools when needed.' }, { role: 'user' }],
+      tools: [{ type: 'function', function: { name: 'echo' } }],
+    })
   })
 
   it('uses settings-only route headers for model discovery', async () => {

@@ -50,14 +50,19 @@ import { ClientSyncNotice } from './ClientSyncNotice.tsx'
 import { FailureNotice } from './FailureNotice.tsx'
 import css from './PluginManagerPage.module.css'
 
+const SESSION_PUSH_PACKAGE = '@akiyan/dsh-session-web-push'
+const SESSION_PUSH_ITEM = 'session-web-push'
+
 /** Resolve an opened item card to its ledger entry and the group slot that renders it. */
-function itemEntry(id: string, ledger: ConfigLedger): { item: OfficialItem; slot: 'plugins.item' | 'plugins.shiguredo' } | undefined {
+function itemEntry(id: string, ledger: ConfigLedger): { item: OfficialItem; slot: 'plugins.item' | 'plugins.shiguredo' | 'plugins.akiyan' } | undefined {
   const official = ledger.items.find(item => item.id === id)
   if (official !== undefined) return { item: official, slot: 'plugins.item' }
   const shiguredo = ledger.shiguredo.find(item => item.id === id)
-  /* v8 ignore next -- an item view id comes from a card in one of the two ledgers */
-  if (shiguredo === undefined) return undefined
-  return { item: shiguredo, slot: 'plugins.shiguredo' }
+  if (shiguredo !== undefined) return { item: shiguredo, slot: 'plugins.shiguredo' }
+  const akiyan = ledger.akiyan.find(item => item.id === id)
+  /* v8 ignore next -- item ids originate from registered cards */
+  if (akiyan === undefined) return undefined
+  return { item: akiyan, slot: 'plugins.akiyan' }
 }
 
 /** Full component props assembled by the main slot renderer. */
@@ -65,7 +70,7 @@ export type PluginManagerPageProps =
   PropsRuntime<'main'>
   & PropsLocale<'pluginManager'>
   & PropsRenderSlots<
-    | 'plugins.item' | 'plugins.item.control' | 'plugins.shiguredo' | 'plugins.bundle.config' | 'plugins.row.config'
+    | 'plugins.item' | 'plugins.item.control' | 'plugins.shiguredo' | 'plugins.akiyan' | 'plugins.bundle.config' | 'plugins.row.config'
     | 'plugins.bundle.activation' | 'plugins.add.actions' | 'plugins.tab'
     | 'plugins.detail.actions' | 'plugins.detail.badge' | 'plugins.detail.section'
   >
@@ -658,7 +663,7 @@ function PackageCard({ pkg, t, resolveText, busy, highlighted, newer, onOpen, on
 function ItemCard({ item, icon, slot, t, onOpen, renderSlot }: {
   readonly icon?: string | undefined
   readonly item: OfficialItem
-  readonly slot: 'plugins.item' | 'plugins.shiguredo'
+  readonly slot: 'plugins.item' | 'plugins.shiguredo' | 'plugins.akiyan'
   readonly t: Translate
   readonly onOpen: (id: string) => void
   readonly renderSlot: RenderConfig
@@ -698,7 +703,7 @@ function packageRef(pkg: PackageView): PluginPackageRef {
 function ItemDetail({ item, icon, slot, t, onBack, renderSlot, form }: {
   readonly icon?: string | undefined
   readonly item: OfficialItem
-  readonly slot: 'plugins.item' | 'plugins.shiguredo'
+  readonly slot: 'plugins.item' | 'plugins.shiguredo' | 'plugins.akiyan'
   readonly t: Translate
   readonly onBack: () => void
   readonly renderSlot: RenderConfig
@@ -806,7 +811,7 @@ function UpdateVersionButton({ version, t, busy, onUpdate }: {
  * and configure controls, unless the Host reports an error and no rows; and where it comes from.
  */
 function PackageDetail({
-  pkg, t, resolveText, busy, rowBusy, configured, configure, sections, renderSlot, renderFactory, inMore, versions, detail,
+  pkg, t, resolveText, busy, rowBusy, configured, akiyanConfig, configure, sections, renderSlot, renderFactory, inMore, versions, detail,
   onBack, onSetEnabled, onUninstall, onUpdate, onSetRowEnabled, onEnsureVersions, onCheckVersions, onUpdateVersion,
 }: {
   readonly pkg: PackageView
@@ -821,6 +826,8 @@ function PackageDetail({
   readonly rowBusy: (row: PackageRow) => boolean
   /** Whether the bundle registered a configuration of its own. */
   readonly configured: boolean
+  /** The live akiyan configuration entry for this enabled bundle, if present. */
+  readonly akiyanConfig: string | undefined
   readonly configure: RowConfigure
   /**
    * The settings pages the bundle's own package registered, shown when the bundle has no configuration and no listed
@@ -906,6 +913,11 @@ function PackageDetail({
       {pkg.readOnlyReason === undefined ? null : <p className={css.reason} role="status">{managementText({ code: pkg.readOnlyReason }, t)}</p>}
       <div className={css.detailSections}>
         {detail}
+        {akiyanConfig === undefined ? null : (
+          <section className={css.detailSection} data-plugin-config>
+            {renderSlot('plugins.akiyan', { view: 'page' }, { only: akiyanConfig })}
+          </section>
+        )}
         {configured
           ? (
             <section className={css.detailSection} data-plugin-config>
@@ -1693,6 +1705,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     && (pkg.listedByDefault !== false || pkg.enabled || pkg.installed || rowsRunning(pkg))
     && (pkg.installed || pkg.official || pkg.error !== undefined))
   const mine = listed.filter(pkg => !pkg.official)
+  const sessionPush = mine.find(pkg => pkg.name === SESSION_PUSH_PACKAGE)
   const official = listed.filter(pkg => pkg.official)
   // Both lists read one order over the eligible bundles: the main list holds the always-held ones plus the held-back
   // ones the profile enabled, and the More list holds the eligible ones, so enabling a bundle from the More list pins it
@@ -1706,6 +1719,8 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const openPkg = view.kind === 'package' || view.kind === 'row'
     ? listed.find(pkg => pkg.name === view.name)
     : undefined
+  const akiyanConfig = openPkg?.enabled && openPkg === sessionPush && ledger.akiyan.some(item => item.id === SESSION_PUSH_ITEM)
+    ? SESSION_PUSH_ITEM : undefined
   const openItem = view.kind === 'item' ? itemEntry(view.id, ledger) : undefined
   // A plugin's settings page also shows on the listed row whose module registered it, or else on the bundle whose
   // package registered it, when that row or bundle registers no configuration of its own; Settings shows it either way.
@@ -1806,7 +1821,14 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const shiguredoCards = ledger.shiguredo.map(item => (
     <ItemCard key={`shiguredo:${item.id}`} icon={rowIcons.get(item.id)} item={item} slot="plugins.shiguredo" t={t} renderSlot={renderSlot} onOpen={openItemCard} />
   ))
-  const renderGroup = (id: 'basic' | 'extensions' | 'shiguredo' | 'bundles', heading: string, cards: readonly ReactNode[]): ReactNode => {
+  const akiyanCards: ReactNode[] = ledger.akiyan.filter(item => item.id !== SESSION_PUSH_ITEM).map(item => (
+    <ItemCard key={`akiyan:${item.id}`} item={item} slot="plugins.akiyan" t={t} renderSlot={renderSlot} onOpen={openItemCard} />
+  ))
+  if (sessionPush !== undefined) akiyanCards.push(packageCard(sessionPush))
+  const installedPackages = mine.filter(pkg => pkg !== sessionPush)
+  const hasCards = [basicCards, shiguredoCards, akiyanCards, official, installedPackages].some(group => group.length > 0)
+  const installedEmpty = !hasCards && state.status !== 'error'
+  const renderGroup = (id: 'basic' | 'extensions' | 'shiguredo' | 'akiyan' | 'bundles', heading: string, cards: readonly ReactNode[]): ReactNode => {
     const offersMore = id === 'extensions' && more.length > 0
     if (cards.length === 0 && !offersMore) return null
     return (
@@ -1969,6 +1991,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
               busy={packageBusy(openPkg)}
               rowBusy={rowInFlight}
               configured={ledger.bundles.has(openPkg.name)}
+              akiyanConfig={akiyanConfig}
               configure={configure(openPkg)}
               sections={bundleSections(openPkg)}
               renderFactory={props.renderFactorySlot}
@@ -2004,11 +2027,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
             />
           )
           : null}
-        {loaded && installedCards
-          ? basicCards.length === 0 && official.length === 0 && mine.length === 0 && state.status !== 'error'
-            ? <div className={css.installedPanel} {...installedPanel}><p className={css.empty}>{t('empty')}</p></div>
-            : (
-              <div className={css.installedPanel} {...installedPanel}>
+        {loaded && installedCards && (
+          <div className={css.installedPanel} {...installedPanel}>
+            {installedEmpty && <p className={css.empty}>{t('empty')}</p>}
+            {!installedEmpty && (
+              <>
                 {showsMoreList ? (
                   <section className={css.group} data-plugin-scope="global" data-plugin-group="more">
                     <ul className={css.cards}>{more.map(packageCard)}</ul>
@@ -2018,7 +2041,8 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                     {renderGroup('basic', t('basicTitle'), basicCards)}
                     {renderGroup('extensions', t('extensionsTitle'), extensions.map(packageCard))}
                     {renderGroup('shiguredo', t('shiguredoTitle'), shiguredoCards)}
-                    {renderGroup('bundles', t('bundlesTitle'), mine.map(packageCard))}
+                    {renderGroup('akiyan', t('akiyanTitle'), akiyanCards)}
+                    {renderGroup('bundles', t('bundlesTitle'), installedPackages.map(packageCard))}
                   </>
                 )}
                 {/* A failed package read trails the groups it left incomplete: right under the groups on a
@@ -2028,9 +2052,10 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                     <FailureNotice message={t(state.refreshStatus === 'failed' ? 'refreshError' : 'error')} retryLabel={t('retry')} onRetry={props.refresh} />
                   )
                   : null}
-              </div>
-            )
-          : null}
+              </>
+            )}
+          </div>
+        )}
         {onInstalled && activated !== undefined && !state.install.open
           ? renderSlot('plugins.bundle.activation', {
             packageName: activated.name,
