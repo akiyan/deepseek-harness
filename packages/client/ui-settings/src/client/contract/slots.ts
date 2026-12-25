@@ -5,6 +5,7 @@
  */
 
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { ConfigForm, ConfigFormSnapshot } from '../config-form-types.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
@@ -115,8 +116,33 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * this declaration, preserving existing plugin registrations.
      */
     'settings.general.item': { kind: 'list'; scope: 'root'; owner: SettingsGeneralItemOwnerProps }
+    /**
+     * One official plugin in the built-in settings group. `label` names its
+     * sidebar entry and `order` places it. Its detail pane renders a short
+     * description (`summary`) and the form (`page`).
+     */
+    'plugins.item': { kind: 'list'; scope: 'root'; owner: PluginConfigViewProps }
+    /** A built-in settings entry like `plugins.item`, in the Shiguredo group after Experimental. */
+    'plugins.shiguredo': { kind: 'list'; scope: 'root'; owner: PluginConfigViewProps }
+    /** A built-in settings entry like `plugins.item`, in the akiyan group after Shiguredo. */
+    'plugins.akiyan': { kind: 'list'; scope: 'root'; owner: PluginConfigViewProps }
+    /**
+     * A bundle's own configuration, keyed by the bundle's package name and
+     * rendered on the bundle's page between its description and its rows
+     * (`view: 'page'` only).
+     */
+    'plugins.bundle.config': { kind: 'keyed'; scope: 'root'; owner: PluginConfigViewProps }
+    /**
+     * The configuration of one row a bundle declares, keyed by
+     * `<package name>#<row id>` with the row id as the bundle's patch declares
+     * it: the row on the bundle's page gains a configure control that opens
+     * the entry's page, headed by the plugin's display title and description.
+     * An absent description falls back to the entry's `view: 'summary'`.
+     */
+    'plugins.row.config': { kind: 'keyed'; scope: 'root'; owner: PluginConfigViewProps }
   }
 }
+
 /** Built-in group item slots; custom groups declare their own SlotMap keys. */
 export type SettingsGeneralGroupItemSlot =
   | 'settings.general.group.display.item'
@@ -129,6 +155,22 @@ export type SettingsGeneralGroupItemSlot =
 export interface SettingsGeneralGroupOwnerProps {
   /** Marker field: group owner props are intentionally empty. */
   children?: never
+}
+
+/** The view the Plugins page asks a configuration entry for. */
+export interface PluginConfigViewProps {
+  /** `summary` renders the one-liner alone; `page` renders the setting and its controls. */
+  readonly view: 'summary' | 'page'
+  /** Host-owned configuration values and write actions when the entry key is a settings namespace. */
+  readonly form?: ConfigPageForm | undefined
+}
+
+/** Reactive page values and commands supplied by the configuration page owner. */
+export interface ConfigPageForm {
+  /** Accepted Host values; refreshed by the page owner. */
+  readonly state: ConfigFormSnapshot<Record<string, unknown>>
+  /** Submit all field edits together with the revision the editor read. */
+  readonly mutate: ConfigForm<Record<string, unknown>>['mutate']
 }
 
 /** Owner share of a General preference row (the section supplies nothing). */

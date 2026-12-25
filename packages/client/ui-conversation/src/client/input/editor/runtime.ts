@@ -13,7 +13,7 @@ import { registerPlainText } from '@lexical/plain-text'
 import { createEmptyHistoryState, registerHistory } from '@lexical/history'
 import type { HistoryState } from '@lexical/history'
 import { mergeRegister } from '@lexical/utils'
-import type { DraftQuote, DraftReference, ReferenceInsert } from '../../contract/draft-editor.ts'
+import { DRAFT_SUBMITTED_TAG, type DraftQuote, type DraftReference, type DraftSnapshot, type ReferenceInsert } from '../../contract/draft-editor.ts'
 import type { CommandClaim } from '../../contract/input.ts'
 import { QuoteNode, $createQuoteNode, $isQuoteNode, REMOVE_QUOTE_COMMAND } from './QuoteNode.tsx'
 import type { QuoteNodeLabels } from './QuoteNode.tsx'
@@ -47,6 +47,19 @@ interface DraftEditorRuntimeDeps {
 const REFERENCE_PLACEHOLDER_RE = /[\uE100-\uE11D\uFFFC]/gu
 
 /**
+ * Append plain-text paragraphs without moving the draft's existing reference or quote spans.
+ * @param draft - saved semantic document.
+ * @param text - text to sanitize and append.
+ * @returns the same draft if no text remains after sanitization, or the extended document.
+ */
+export function appendDraftText(draft: DraftSnapshot, text: string): DraftSnapshot {
+  const clean = text.replace(REFERENCE_PLACEHOLDER_RE, '')
+  if (clean === '') return draft
+  const separator = draft.text === '' ? '' : '\n'
+  return { ...draft, text: `${draft.text}${separator}${clean}` }
+}
+
+/**
  * Append one paragraph per line of `text` to the editor root and move the caret
  * to the end. Must run inside an editor update.
  * @param text - sanitized plain text.
@@ -63,9 +76,6 @@ function $appendParagraphs(text: string): void {
 
 /** Undo merge window for contiguous typing, in ms (the old machine's mergeWindowMs). */
 const HISTORY_MERGE_DELAY_MS = 1000
-
-/** Editor update that removes submitted content while retaining any newer draft suffix. */
-export const DRAFT_SUBMITTED_TAG = 'dsh-draft-submitted'
 
 /** One model-owned editor; registration and disposal remain with its model. */
 export class DraftEditorRuntime {
@@ -463,8 +473,16 @@ export class DraftEditorRuntime {
    * @param occurrences - reference occurrences in clipboard order.
    * @param quotes - atomic quotes in clipboard order.
    * @param labels - localized quote controls.
+   * @param undoable - record the restoration as a separate undo step.
    */
-  restoreDraft(draft: string, occurrences: readonly DraftReference[], quotes: readonly DraftQuote[] = [], labels: QuoteNodeLabels = { remove: '' }): void {
+  restoreDraft(
+    draft: string,
+    occurrences: readonly DraftReference[],
+    quotes: readonly DraftQuote[] = [],
+    labels: QuoteNodeLabels = { remove: '' },
+    undoable = false,
+  ): void {
+    if (undoable) this.keepUndoBaseline()
     this.editor.update(() => {
       const root = $getRoot()
       root.clear()
@@ -506,7 +524,7 @@ export class DraftEditorRuntime {
       }
       appendText(draft.slice(cursor))
       root.selectEnd()
-    }, { discrete: true, tag: HISTORY_MERGE_TAG })
+    }, { discrete: true, tag: undoable ? HISTORY_PUSH_TAG : HISTORY_MERGE_TAG })
   }
 
   /**

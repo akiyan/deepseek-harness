@@ -18,6 +18,8 @@
 
 选择**添加模型提供商**。卡片默认打开在**第三方模型提供商**：选取 dsh 自带的提供商——列表显示的是提供商 id，例如 `anthropic`、`openai`、Kimi 对应的 `moonshotai`、GLM 对应的 `zai`、Ollama Cloud 对应的 `ollama-cloud`、Akamai Inference 对应的 `akamai`、Fireworks Nexus 对应的 `fireworks-nexus`——输入其 API 密钥并保存。已安装目录、本构建内置的路由或本构建派生的路由会提供端点、协议和模型列表。
 
+使用 **さくらのAI Engine**（`sakura-ai-engine`）时，请将完整的账户令牌（`<UUID>:<secret>`）填入 API 密钥字段。内置列表包含六个支持工具调用的模型。推理选项因模型而异。
+
 **Fireworks Nexus**（`fireworks-nexus`）是独立于 `fireworks` 的提供商。它使用从 Nexus 模型列表录制的短模型 ID 和上限。Nexus Auto、选定的 DeepSeek 别名与 1017 快照，以及 spot / flex 服务模式的路由会被省略。请把 Nexus 密钥保存在独有的 `FIREWORKS_NEXUS_API_KEY` 引用下，这样 `fireworks` 可以继续使用 `FIREWORKS_API_KEY`。该列表是构建时快照，不是实时获取。
 
 认证 **?** 说明已保存凭据的优先级和环境后备。密钥留空时，使用已保存凭据，或尝试读取列出的环境变量。绿色提示标明已检测到环境变量。黄色提示表示未检测到凭据变量；请输入 API 密钥或配置列出的变量。状态未确认表示读取失败。检测不验证凭据，也不测试连接。AWS profile 和 Google 应用默认凭据等提供商管理的凭据文件不在检查范围内。没有原生密钥认证的提供商（例如 `openai-codex`）不显示密钥字段，除非 profile 显式指定了凭据引用。

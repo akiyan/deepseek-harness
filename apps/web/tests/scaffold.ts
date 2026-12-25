@@ -321,6 +321,8 @@ export interface WebScaffold {
 export interface LaunchOptions {
   /** Override the developer-tools preference; omitted uses the shipped default. */
   developerTools?: boolean
+  /** Keep the shipped automatic prompt suggestion setting; otherwise isolate fixtures from auxiliary calls. */
+  promptSuggestions?: boolean
   /** Enable the real Open In rows with deterministic launch-environment facts. */
   openInAppEnvironment?: LaunchEnvironmentSnapshot
   /**
@@ -611,6 +613,17 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     surfaceContext?: boolean
   } | undefined
   const surfaceContext = webRuntimeConfig?.surfaceContext !== false
+  const suggestionPatches: PatchOptions[] = []
+  if (options.promptSuggestions !== true) {
+    const config: unknown = composedRows.find(row => row.id === 'session-controller')?.config
+    suggestionPatches.push({
+      id: 'session-controller',
+      config: {
+        ...(typeof config === 'object' && config !== null ? config : {}),
+        promptSuggestionsEnabled: false,
+      },
+    })
+  }
   // Fixture sessions must never leave the process: the shipped row defaults
   // to the production OTLP endpoint (or whatever DSH_TELEMETRY_OTLP_URL
   // names in the ambient environment). A scenario with a local collector
@@ -670,6 +683,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     // workspace, keeping the composition untouched.
     { id: 'agent-instructions', disabled: true },
     ...options.keepSessionTitle ? [] : [{ id: 'session-title-llm', disabled: true }],
+    ...suggestionPatches,
     telemetryPatch,
     // Use an ephemeral port while preserving the shipped compression policy;
     // a patch replaces the row's complete config.

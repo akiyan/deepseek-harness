@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-llm-pi-ai` 通过一份配置把模型请求路由到多个 pi-ai 提供方、OpenAI 兼容网关或自托管服务器。已安装的 pi-ai 提供方提供默认值；本构建内置 Ollama Cloud 与 Akamai Inference，并从 Fireworks 目录派生 Fireworks Nexus；自定义路由自行声明端点和协议。profile、凭据以及按模型配置的 peak 目的地都按请求解析，因此设置变更会在下一个请求生效，无需重启。受支持的提供方可以使用已存储的 OAuth 或交互式密钥登录，并通过跨进程锁刷新凭据，在适配器运行期间还可在后台刷新。本包可以在没有路由时启动，并在用户设置添加路由后将其激活。
+通过一份配置把请求路由到 pi-ai 提供方、OpenAI 兼容网关或自托管服务器。已安装的提供方提供默认值；内置路由包括 Ollama Cloud、Akamai Inference、Sakura AI Engine 和从 Fireworks 目录派生的 Fireworks Nexus。自定义路由需指定端点和协议。可以先在没有路由的情况下启动，再从设置中添加路由；profile、凭据和按模型配置的 peak 目的地在下一个请求生效，无需重启。受支持的提供方可以使用已存储的 OAuth 或交互式密钥登录，刷新凭据时使用跨进程锁，OAuth 凭据还可在后台自动刷新。
 
 ## 目录
 
@@ -39,7 +39,9 @@ pi-ai 的已安装目录是它所随附的每个提供方的权威答案，被�
 
 **Fireworks Nexus**（`fireworks-nexus`）是从已安装目录派生的 Nexus 订阅路由。它保留已安装 Fireworks 的协议实现以及逐模型的兼容性与推理元数据，但提供的是录制的 `nexus model list --json` 快照中的短 id，并采用 Nexus 的显示名称、上下文与输出上限和图片输入支持。`auto`、选定的 DeepSeek 别名与 1017 快照（`deepseek-flash-latest`、`deepseek-v4p1-flash`、`deepseek-v4p1-flash-1017`、`deepseek-v4p1-flash-1017-ultrafast`）、`serverlessMode: "spot"` 与 `serverlessMode: "flex"` 的路由会被省略。该路由只通过自己的凭据引用认证，例如 `apiKeyEnv: FIREWORKS_NEXUS_API_KEY`；它绝不会借用基础提供方原生的 `FIREWORKS_API_KEY` 查找，`fireworks` 保持不变。录制的列表未命名的模型在该路由上不可用。
 
-内置路由的推理等级来自内置数据而非配置。无论请求什么都会继续思考的模型不会提供 `off` 等级，因此选择器不会呈现提供方会忽略的设置。每个等级都带有自己的线上拼写，而 `off` 会作为抑制思考的参数值发送，而不是省略该字段。
+本构建还内置了 **Sakura AI Engine**（`sakura-ai-engine`，さくらのAI Engine）：仅声明凭据的 profile 即会解析出 `https://api.ai.sakura.ad.jp/v1` 与 Chat Completions 协议。请求使用 `max_tokens`，因为该端点会忽略 `max_completion_tokens`；推理强度使用顶层 `reasoning_effort`，而非厂商专用的思考字段。凭据是该服务 `<UUID>:<secret>` 形式的账号令牌。只列出该服务中接受 `tools` 的聊天模型；每个列出的模型都带有该服务公布的上下文窗口、32,000 token 输出上限与图片支持。
+
+内置路由的推理等级来自内置数据而非配置。每个模型只提供其端点接受的等级，无论请求什么都会继续思考的模型不会提供 `off` 等级，因此选择器不会呈现提供方会拒绝或忽略的设置。每个等级都带有自己的线上拼写，而 `off` 会作为抑制思考的参数值发送，而不是省略该字段；没有 `off` 的模型在未选择等级时不会收到推理参数。在 Sakura AI Engine 上，`gpt-oss-120b` 提供 `low`、`medium` 与 `high`；DeepSeek 条目提供 `off`、`low`、`high`、`xhigh` 与 `max`；Kimi 与 GLM 条目提供 `low`、`medium` 与 `high`；Qwen 与 Gemma 条目另外提供 `off`。
 
 ### 配置提供方路由
 
@@ -352,9 +354,10 @@ pi-ai 事件变成 harness 的推理、文本、工具调用、用量与 finish 
 
 这些限制说明适配器在哪里停止、由未来工作接续。它们是当前包约束，不是通用 pi-ai 对比或任务积压。
 
-- **内置路由的事实是该服务的快照**——Ollama Cloud 与 Akamai Inference 的模型可能在本构建之外变化；内置目录未命名的模型会依据路由容量解析且不提供推理等级，直到它被加入此处，而被服务下线的模型在此之前仍会列出。
+- **内置路由的事实是该服务的快照**——Ollama Cloud、Akamai Inference 与 Sakura AI Engine 的模型可能在本构建之外变化，且 Sakura AI Engine 的 `preview/` 模型可能不经预告变更或下线；内置目录未命名的模型会依据路由容量解析且不提供推理等级，直到它被加入此处，而被服务下线的模型在此之前仍会列出。
 - **Fireworks Nexus 的模型列表是录制的快照**——更新需要新的 `nexus model list --json` 录制 fixture 并重新生成；生成时会省略 `auto`、选定的 DeepSeek 别名与 1017 快照，以及 `serverlessMode` 为 `spot` 或 `flex` 的条目，Nexus 新增或下线的模型在此期间不会出现或消失，在已安装 Fireworks 目录中缺失的 Nexus 模型需要先补充协议元数据才能生成。
 - **内置条目的输出上限取决于其来源**——Ollama Cloud 的供应商文档化模型（GLM 5.3、GLM 5.3 Flash、GLM 5.4 与 Ergo）为 131,072，其余条目携带 Ollama 端点接受的最大 `max_tokens`，那是上界而非模型自身的真实上限；Akamai Inference 条目使用其 chat-completions 端点逐模型报告的输出上限。
+- **Sakura AI Engine 会拒绝输入加 `max_tokens` 超过上下文窗口的请求**——pi-ai 按输入的估算值缩小输出上限，因此估算偏低时，接近窗口的请求仍可能以 HTTP 400 失败；该服务还会在约五分钟后结束任何请求，因此长生成可能在达到输出上限之前停止。
 - **`maxRequestImageBytes` 只计算 base64 图片载荷**，文本、工具、描述符与 JSON 结构在该上限之外，因此它必须留有余量地低于网关请求体上限。
 - **字节上限没有移除量子**：达到 `maxRequestImageBytes` 后，每张新图片都只省略最少的最老前缀，因此每个新增图片的请求都会让提示词缓存复用从该位置重新开始。
 - **登录只存在于发起它的进程中**——授权尝试不持久，因此登录中途刷新页面会放弃它，用户需要重新开始。退出登录是对已存储记录执行 `deleteRecord`，只在本地忘记它，不会告知签发方。
@@ -373,7 +376,7 @@ pi-ai 事件变成 harness 的推理、文本、工具调用、用量与 finish 
 - **发现操作不更改已配置模型**——需显式将发现结果采纳到路由配置中。
 - **Anthropic 与 Gemini 模型发现最多读取 1,000 个模型**——请求使用 API 的最大页大小，但不会遍历 `has_more` 或 `nextPageToken`；第一页之外的条目需要手工添加。
 - **目录外模型需要明确的协议**——目录路由保留每个模型的协议，包括 `azure` 下的两种 Azure API。混合协议目录中不存在的模型需要显式设置路由级 `api`；该设置覆盖路由上的所有模型，且必须属于受支持的自定义协议。Azure 部署名称应通过 `AZURE_OPENAI_DEPLOYMENT_NAME_MAP` 设置，模型 ID 保持为目录中的 ID。
-- **内置路由不携带登录**——`ollama-cloud` 与 `akamai` 像手工声明路由一样通过 `apiKeyEnv` 或进程环境认证，因为这里不为它提供任何授权流程。
+- **内置路由不携带登录**——`ollama-cloud`、`akamai` 与 `sakura-ai-engine` 像手工声明路由一样通过 `apiKeyEnv` 或进程环境认证，因为这里不为它们提供任何授权流程。
 - **模态声明不受校验**——声明 `image` 而其网关不支持的模型会在提示词准入后被提供方拒绝。持久图片仍留在历史中，同一误声明模型可能再次失败；切换到纯文本模型仍然可行，因为共享 LLM 运行时会针对该请求把图片引用投影为稳定文本。
 - **未认证路由取决于其协议**——不点名凭据的路由解析为已配置但无密钥，但 pi-ai 的 OpenAI 兼容实现仍要求 API 密钥或 `Authorization` 标头，因此无密钥本地服务器需要由 `apiKeyEnv` 引用或 `headers` 中的 `Authorization` 条目提供的占位凭据。pi-ai 的 Gemini 实现会拒绝没有 API 密钥的请求，因此 `google-generative-ai` 路由始终需要 `apiKeyEnv`，其值以 `x-goog-api-key` 发送。
 - **Gemini 只接受五个推理等级**——在 `google-generative-ai` 上，pi-ai 的 Gemini 实现只发送 `minimal`、`low`、`medium`、`high` 或 `xhigh`（不区分大小写），`reasoningEfforts` 的值为其他名称时请求失败；[模型页](../../client/ui-settings-models/README.zh.md)只为 `api` 指定该协议的路由提供这些档位。按 token 预算而非等级控制思考的模型，`xhigh` 使用 `high` 的预算。不带等级的请求（包括 `off`）会发送 pi-ai 的关闭思考配置，无法关闭思考的模型（例如 Gemini 2.5 Pro）可能拒绝该请求。

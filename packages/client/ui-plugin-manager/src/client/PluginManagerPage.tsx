@@ -61,14 +61,18 @@ import my from './MyPluginsWorkspace.module.css'
 import unified from './UnifiedPluginDetail.module.css'
 import css from './PluginManagerPage.module.css'
 
-/** Resolve an opened item card to its ledger entry and the group slot that renders it. */
-function itemEntry(id: string, ledger: ConfigLedger): { item: OfficialItem; slot: 'plugins.item' | 'plugins.shiguredo' } | undefined {
+const SESSION_PUSH_PACKAGE = '@akiyan/dsh-session-web-push'
+const SESSION_PUSH_ITEM = 'session-web-push'
+type ItemSlot = 'plugins.item' | 'plugins.shiguredo' | 'plugins.akiyan'
+
+/** Resolve a selected item to its ledger entry and the group slot that renders it. */
+function itemEntry(id: string, ledger: ConfigLedger): { item: OfficialItem; slot: ItemSlot } | undefined {
   const official = ledger.items.find(item => item.id === id)
   if (official !== undefined) return { item: official, slot: 'plugins.item' }
   const shiguredo = ledger.shiguredo.find(item => item.id === id)
-  /* v8 ignore next -- an item view id comes from a card in one of the two ledgers */
-  if (shiguredo === undefined) return undefined
-  return { item: shiguredo, slot: 'plugins.shiguredo' }
+  if (shiguredo !== undefined) return { item: shiguredo, slot: 'plugins.shiguredo' }
+  const akiyan = ledger.akiyan.find(item => item.id === id)
+  return akiyan === undefined ? undefined : { item: akiyan, slot: 'plugins.akiyan' }
 }
 
 /** Full component props assembled by the main slot renderer. */
@@ -76,7 +80,7 @@ export type PluginManagerPageProps =
   PropsRuntime<'main'>
   & PropsLocale<'pluginManager'>
   & PropsRenderSlots<
-    | 'plugins.item' | 'plugins.item.preview' | 'plugins.item.control' | 'plugins.shiguredo' | 'plugins.row.config'
+    | ItemSlot | 'plugins.item.preview' | 'plugins.item.control' | 'plugins.row.config'
     | 'plugins.bundle.config' | 'plugins.bundle.settings' | 'plugins.bundle.activation'
     | 'plugins.add.actions' | 'plugins.tab' | 'plugins.section.detail'
     | 'plugins.detail.actions' | 'plugins.detail.badge' | 'plugins.detail.section'
@@ -562,7 +566,7 @@ export function PluginEnableButton({
 function ItemDetail({ item, icon, slot, renderSlot, form }: {
   readonly icon?: string | undefined
   readonly item: OfficialItem
-  readonly slot: 'plugins.item' | 'plugins.shiguredo'
+  readonly slot: ItemSlot
   readonly renderSlot: RenderConfig
   readonly form: ConfigPageForm | undefined
 }): ReactNode {
@@ -679,7 +683,7 @@ function PackageMoreMenu({ t, busy, onUninstall }: {
  * and responsive Version/Source rail (or Information tab at narrow widths). Configuration stays mounted across tab switches.
  */
 function PackageDetail({
-  pkg, t, resolveText, busy, rowBusy, configured, configure, sections, renderSlot, renderFactory, versions, document,
+  pkg, t, resolveText, busy, rowBusy, configured, akiyanConfig, configure, sections, renderSlot, renderFactory, versions, document,
   section, onSection, returnCrumb, onBack, onSetEnabled, onUninstall, onUpdate, onSetRowEnabled, onEnsureVersions,
   onCheckVersions, onUpdateVersion,
 }: {
@@ -697,6 +701,8 @@ function PackageDetail({
   readonly rowBusy: (row: PackageRow) => boolean
   /** Whether the bundle registered a configuration of its own. */
   readonly configured: boolean
+  /** Live browser settings for this enabled akiyan bundle. */
+  readonly akiyanConfig: string | undefined
   readonly configure: RowConfigure
   /**
    * The settings pages the bundle's own package registered, shown when the bundle has no configuration and no listed
@@ -868,6 +874,11 @@ function PackageDetail({
               id={`${tabsId}-settings-panel`}
               aria-labelledby={`${tabsId}-settings`}
             >
+              {akiyanConfig !== undefined && (
+                <section className={unified.section} data-plugin-config>
+                  {renderSlot('plugins.akiyan', { view: 'page' }, { only: akiyanConfig })}
+                </section>
+              )}
               {configured && (
                 <section className={unified.section} data-plugin-config>
                   {renderSlot('plugins.bundle.config', { view: 'page' }, { entryKey: pkg.name })}
@@ -890,7 +901,7 @@ function PackageDetail({
                   />
                 </div>
               )}
-              {!configured && sections.length === 0 && skippedRows && (
+              {!configured && akiyanConfig === undefined && sections.length === 0 && skippedRows && (
                 <p className={unified.noSettings}>{t('unifiedNoSettings')}</p>
               )}
             </div>
@@ -1776,7 +1787,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     [sections],
   )
   const mine = useMemo(() => listed.filter(pkg => !pkg.official), [listed])
-  const installedMine = useMemo(() => mine.filter(pkg => !ownedBySections.has(pkg.name)), [mine, ownedBySections])
+  const installedMine = useMemo(
+    () => mine.filter(pkg => !ownedBySections.has(pkg.name) && pkg.name !== SESSION_PUSH_PACKAGE),
+    [mine, ownedBySections],
+  )
+  const sessionPush = mine.find(pkg => pkg.name === SESSION_PUSH_PACKAGE)
   const official = useMemo(() => listed.filter(pkg => pkg.official), [listed])
   // Official extensions stay ordered consistently between folded and expanded sidebar states.
   const ordered = useMemo(() => orderOptionalBundles(official), [official])
@@ -1823,6 +1838,8 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const openPkg = view.kind === 'package' || view.kind === 'row'
     ? listedByName.get(view.name)
     : activeSectionPkg
+  const akiyanConfig = openPkg?.enabled && openPkg === sessionPush && ledger.akiyan.some(item => item.id === SESSION_PUSH_ITEM)
+    ? SESSION_PUSH_ITEM : undefined
   const openItem = view.kind === 'item' ? itemEntry(view.id, ledger) : undefined
   const openRow = view.kind === 'row' && openPkg !== undefined ? openPkg.rows.find(row => row.rowId === view.rowId) : undefined
   const openSection = view.kind === 'section' && activeSection !== undefined && activeSectionPkg === undefined
@@ -1921,6 +1938,18 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     }
   }
 
+  const itemRow = (item: OfficialItem) => ({
+    id: `item:${item.id}`,
+    label: item.label,
+    itemId: item.id,
+    iconSrc: rowIcons.get(item.id),
+    iconKind: item.id,
+  })
+  // The package owns navigation even while its browser plugin is disabled or still loading.
+  const akiyanEntries = [
+    ...ledger.akiyan.filter(item => item.id !== SESSION_PUSH_ITEM).map(itemRow),
+    ...(sessionPush === undefined ? [] : [packageEntry(sessionPush, 'package')]),
+  ]
   const mineGroups = [
     {
       id: 'installed',
@@ -1931,14 +1960,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     {
       id: 'builtin',
       label: t('basicTitle'),
-      entries: ledger.items.map(item => ({
-        id: `item:${item.id}`,
-        label: item.label,
-        itemId: item.id,
-        iconSrc: rowIcons.get(item.id),
-        iconKind: item.id,
-
-      })),
+      entries: ledger.items.map(itemRow),
     },
     ...sections.map((section) => {
       const { action, initiallyVisibleCount } = section.snapshot
@@ -1984,19 +2006,18 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     {
       id: 'shiguredo',
       label: t('shiguredoTitle'),
-      entries: ledger.shiguredo.map(item => ({
-        id: `shiguredo:${item.id}`,
-        label: item.label,
-        itemId: item.id,
-        iconSrc: rowIcons.get(item.id),
-        iconKind: item.id,
-      })),
+      entries: ledger.shiguredo.map(itemRow),
+    },
+    {
+      id: 'akiyan',
+      label: t('akiyanTitle'),
+      entries: akiyanEntries,
     },
   ]
 
   let mineSelected: string | undefined
   if (openPkg !== undefined) mineSelected = `${openPkg.official ? 'experimental' : 'package'}:${openPkg.name}`
-  else if (openItem !== undefined) mineSelected = `${openItem.slot === 'plugins.shiguredo' ? 'shiguredo' : 'item'}:${openItem.item.id}`
+  else if (openItem !== undefined) mineSelected = `item:${openItem.item.id}`
   else if (openSection !== undefined) mineSelected = `section:${openSection.sectionId}:${openSection.entryId}`
 
   const selectMine = useCallback((id: string, section: 'overview' | 'settings' = 'settings'): void => {
@@ -2017,11 +2038,6 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
       setView({ kind: 'item', id: id.slice(5) })
       return
     }
-    if (id.startsWith('shiguredo:')) {
-      setTab(INSTALLED_TAB)
-      setView({ kind: 'item', id: id.slice(10) })
-      return
-    }
     const separator = id.indexOf(':')
     const name = id.slice(separator + 1)
     props.actions.setDetailTab(name, section)
@@ -2032,6 +2048,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const hasAnyEntries = installedMine.length > 0
     || ledger.items.length > 0
     || ledger.shiguredo.length > 0
+    || akiyanEntries.length > 0
     || ordered.length > 0
     || sections.some(section => section.snapshot.entries.length > 0 || section.snapshot.action !== undefined)
   const sync = props.useClientSync(snapshot => snapshot)
@@ -2118,6 +2135,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
         busy={packageBusy(openPkg)}
         rowBusy={isRowBusy}
         configured={ledger.bundles.has(openPkg.name)}
+        akiyanConfig={akiyanConfig}
         configure={configure(openPkg)}
         sections={bundleSections(openPkg)}
         renderFactory={props.renderFactorySlot}

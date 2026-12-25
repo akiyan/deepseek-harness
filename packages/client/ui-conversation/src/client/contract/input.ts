@@ -100,6 +100,8 @@ export interface InputTriggerHit {
 /** Structural per-Session trigger provider consumed by the input shell. */
 export interface InputTriggerController {
   readonly launcher: ObservableSnapshot<string | null>
+  /** Menu availability independent of the launcher; providers without it expose only launcher state. */
+  readonly menu?: ObservableSnapshot<{ readonly open: boolean }>
   readonly lexicon: ObservableSnapshot<ReadonlyMap<'/' | '@', readonly string[]>>
   /** @param draft - current draft. @param caret - caret offset. @param guard - availability tier. @param draftRev - input revision. */
   track(
@@ -259,8 +261,9 @@ export interface DraftInitializationOptions {
   /**
    * Handling of a target that already has text or attachments: `replace` swaps the text and
    * inline references for the prompt (or clears them without one), `append` adds the prompt
-   * as new paragraphs after the existing text, and `keep` leaves the draft unchanged. Omitted,
-   * it is `replace` when `clearPreviousDraft` is true and `keep` otherwise.
+   * as new paragraphs after the working draft, and `keep` leaves the draft unchanged. During
+   * prompt recall, the working draft can change without replacing the displayed prompt.
+   * Omitted, it is `replace` when `clearPreviousDraft` is true and `keep` otherwise.
    */
   readonly whenDraftExists?: 'replace' | 'append' | 'keep'
 }

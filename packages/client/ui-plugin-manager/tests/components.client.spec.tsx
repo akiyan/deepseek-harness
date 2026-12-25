@@ -107,7 +107,9 @@ function subjectOf(owner: unknown): PluginsSubject | undefined {
   return typeof owner === 'object' && owner !== null && 'subject' in owner ? (owner as PluginDetailProps).subject : undefined
 }
 
-const NO_CONFIG: ConfigLedger = { items: [], shiguredo: [], itemControls: new Set(), bundles: new Set(), rows: new Set(), sections: [] }
+const NO_CONFIG: ConfigLedger = {
+  items: [], shiguredo: [], akiyan: [], itemControls: new Set(), bundles: new Set(), rows: new Set(), sections: [],
+}
 
 function renderTab(
   state: Partial<PluginManagerState> = {}, config: Partial<ConfigLedger> = {},
@@ -247,6 +249,7 @@ function renderTab(
   return {
     navigation,
     setTabs: (next: readonly PluginTab[]) => { act(() => { tabLedger.set(next) }) },
+    setConfig: (next: Partial<ConfigLedger>) => { act(() => { ledger.set({ ...ledger.getSnapshot(), ...next }) }) },
     setSections: (next: readonly ContributedSection[]) => { act(() => { sectionLedger.set(next) }) },
     hidePage: () => { showPage = false; rerender(contents()) },
     showPage: () => { showPage = true; rerender(contents()) },
@@ -2151,8 +2154,67 @@ describe('PluginManagerPage', () => {
       })
     })
 
-    it('counts an official plugin as content: the empty line waits for a page with nothing at all', () => {
-      renderTab({ packages: [] }, { items: [{ id: 'bash', label: 'Shell' }] }, bodies)
+    it('keeps akiyan settings separate from Shiguredo and opens the selected group’s form', () => {
+      const { setConfig } = renderTab({}, {
+        shiguredo: [{ id: 'git-push-guard', label: 'Push guard' }],
+        akiyan: [{ id: 'web-search-exa', label: 'Exa search settings' }],
+      }, {
+        'plugins.akiyan:web-search-exa': view => view === 'summary' ? 'Configure Exa search.' : <form aria-label="Exa form" />,
+      })
+      expect([...document.querySelectorAll('[data-mine-group]')].map(group => group.getAttribute('data-mine-group')))
+        .toEqual(['shiguredo', 'akiyan'])
+      const akiyan = within(document.querySelector('[data-mine-group="akiyan"]') as HTMLElement)
+      expect(akiyan.getByText(en.akiyanTitle)).toBeTruthy()
+      const entry = akiyan.getByRole('button', { name: 'Exa search settings' })
+      fireEvent.click(entry)
+      expect(entry.getAttribute('aria-current')).toBe('page')
+      expect(screen.getByText('Configure Exa search.')).toBeTruthy()
+      expect(screen.getByRole('form', { name: 'Exa form' })).toBeTruthy()
+      setConfig({ akiyan: [] })
+      expect(screen.queryByRole('form', { name: 'Exa form' })).toBeNull()
+      expect(screen.queryByText(en.akiyanTitle)).toBeNull()
+    })
+
+    it('keeps one notification bundle entry and its profile switch as browser settings come and go', () => {
+      const title = 'Session push notifications'
+      const icon = '/api/plugin-manager/icon/session-push.svg'
+      const name = '@akiyan/dsh-session-web-push'
+      const push = pkg({ name, meta: { title, icon } })
+      const settings = { id: 'session-web-push', label: title }
+      const { actions, set, setConfig } = renderTab({ packages: [push] }, { akiyan: [settings] }, {
+        'plugins.akiyan:session-web-push': view => view === 'page' ? <form aria-label="Browser notification settings" /> : 'Browser notifications',
+      })
+      const entry = () => screen.getByRole('button', { name: title })
+      const toggle = () => screen.getByRole('switch', { name: en.enableToggle.replace('{name}', title) })
+      const browserSettings = () => screen.queryByRole('form', { name: 'Browser notification settings' })
+      const expectSingleEntry = () => {
+        expect(entry().closest('[data-mine-group]')?.getAttribute('data-mine-group')).toBe('akiyan')
+        expect(entry().querySelector('img')?.getAttribute('src')).toBe(icon)
+        expect(document.querySelector('[data-plugin-item="session-web-push"]')).toBeNull()
+        expect(document.querySelectorAll(`[data-plugin-package="${name}"]`)).toHaveLength(1)
+      }
+      expectSingleEntry()
+      fireEvent.click(entry())
+      expect(browserSettings()?.closest('[data-plugin-config]')).toBeTruthy()
+      fireEvent.click(toggle())
+      expect(actions.setEnabled).toHaveBeenCalledWith(name, false)
+      set({ packages: [{ ...push, enabled: false }] })
+      expect(browserSettings()).toBeNull()
+      setConfig({ akiyan: [] })
+      expectSingleEntry()
+      expect(toggle().getAttribute('aria-checked')).toBe('false')
+      fireEvent.click(toggle())
+      expect(actions.setEnabled).toHaveBeenCalledWith(name, true)
+      set({ packages: [push] })
+      expect(toggle().getAttribute('aria-checked')).toBe('true')
+      expect(browserSettings()).toBeNull()
+      setConfig({ akiyan: [settings] })
+      expectSingleEntry()
+      expect(browserSettings()).toBeTruthy()
+    })
+
+    it.each(['items', 'shiguredo', 'akiyan'] as const)('counts settings in %s as content without bundles', (group) => {
+      renderTab({ packages: [] }, { [group]: [{ id: 'bash', label: 'Shell' }] }, bodies)
       expect(screen.queryByText(en.empty)).toBeNull()
       expect(screen.getByRole('button', { name: 'Shell' })).toBeTruthy()
       expect(document.querySelector('[data-plugin-item-detail="bash"]')).toBeNull()

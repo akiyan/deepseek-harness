@@ -23,7 +23,7 @@ describe('catalog provider ids', () => {
     // The bundled routes share the list: they are part of what this build
     // describes even though pi-ai ships nothing for them.
     expect(catalogProviderIds()).toEqual([
-      'akamai', 'chat-provider', 'fireworks-nexus', 'ollama-cloud', 'uncataloged-provider',
+      'akamai', 'chat-provider', 'fireworks-nexus', 'ollama-cloud', 'sakura-ai-engine', 'uncataloged-provider',
     ])
   })
 

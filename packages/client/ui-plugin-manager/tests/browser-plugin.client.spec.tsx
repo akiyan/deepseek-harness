@@ -392,6 +392,7 @@ describe('ui-plugin-manager browser plugin', () => {
     // The page declares the slots a plugin's configuration arrives through, and binds their projection beside its state.
     expect(b.slots.spec('plugins.add.actions')).toMatchObject({ kind: 'list', scope: 'root' })
     expect(b.slots.spec('plugins.item')).toMatchObject({ kind: 'list', scope: 'root' })
+    expect(b.slots.spec('plugins.akiyan')).toMatchObject({ kind: 'list', scope: 'root' })
     expect(b.slots.spec('plugins.bundle.config')).toMatchObject({ kind: 'keyed', scope: 'root' })
     expect(b.slots.spec('plugins.bundle.settings')).toMatchObject({ kind: 'list', scope: 'root' })
     expect(b.slots.spec('plugins.row.config')).toMatchObject({ kind: 'keyed', scope: 'root' })
@@ -416,7 +417,7 @@ describe('ui-plugin-manager browser plugin', () => {
     expect(face.resolveText(text)).toBe('Local tools')
     b.locale.setLocale('zh')
     expect(face.hooks.configLedger.getSnapshot()).toEqual({
-      items: [], shiguredo: [], itemControls: new Set(), bundles: new Set(), rows: new Set(), sections: [],
+      items: [], shiguredo: [], akiyan: [], itemControls: new Set(), bundles: new Set(), rows: new Set(), sections: [],
     })
     // A Host change before the first render is not a reason to read.
     b.remote.emit('plugin-manager/changed', [{ reason: 'install' }])

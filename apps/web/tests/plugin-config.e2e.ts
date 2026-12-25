@@ -102,8 +102,7 @@ describe('web e2e: plugin configuration pages', () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-plugin-config-cards'))
     const panel = await openPlugins()
 
-    // Every page the shipped web composition exposes: the shell executor, the
-    // agent loop, subagent selection, and the DeepSeek search provider.
+    // Built-in settings stay separate from the Shiguredo and akiyan groups.
     await panel.getByRole('button', { name: '网页搜索与获取', exact: true }).waitFor({ timeout: 20_000 })
     const basic = panel.locator('[data-mine-group="builtin"]')
     expect(await basic.locator('[data-plugin-item]').count()).toBe(cuaSupported ? 5 : 4)
@@ -117,6 +116,12 @@ describe('web e2e: plugin configuration pages', () => {
       .toEqual(['web-ollama-api', 'git-push-guard'])
     for (const title of ['使用 Ollama Cloud 的网页搜索与页面获取', 'Git 推送防护']) {
       expect(await shiguredo.getByRole('button', { name: title, exact: true }).count()).toBe(1)
+    }
+    const akiyan = panel.locator('[data-mine-group="akiyan"]')
+    await expect.poll(() => akiyan.locator('[data-plugin-item]').evaluateAll(rows => rows.map(row => row.getAttribute('data-plugin-item'))))
+      .toEqual(['web-search-exa', 'composer-prompt-suggestions', 'composer-mobile-enter'])
+    for (const title of ['Exa 搜索设置', '建议下一条消息', '移动设备上的回车键']) {
+      expect(await akiyan.getByRole('button', { name: title, exact: true }).count()).toBe(1)
     }
     expect(await panel.getByLabel('命令超时（毫秒）').count()).toBe(0)
 
@@ -186,16 +191,17 @@ describe('web e2e: plugin configuration pages', () => {
     expect(await fetchMenu.textContent()).toBe('本机直接获取')
     expect(await panel.getByRole('button', { name: '网页搜索提供方 自动选择', exact: true }).count()).toBe(1)
     expect(await panel.getByRole('button', { name: '网页获取提供方 本机直接获取', exact: true }).count()).toBe(1)
-    // The Ollama Cloud providers register while the launching environment's
-    // shared key resolves, so this deployment lists them beside the DeepSeek entries.
-    expect(await entries(searchMenu)).toEqual(['自动选择', 'DeepSeek Search API', 'DeepSeek 服务端搜索', 'Ollama Cloud'])
+    // The page pins the official entries first, then follows Host registration
+    // order for Ollama Cloud and Exa. The Loader imports plugins concurrently.
+    const hostWeb = scaffold.ctx.get('web') as { listProviders(): Record<'search' | 'fetch', { id: string }[]> } | undefined
+    const searchIds = hostWeb?.listProviders().search.map(provider => provider.id) ?? []
+    expect(searchIds.toSorted()).toEqual(['deepseek-official', 'deepseek-search-api', 'exa', 'ollama-cloud-search'])
+    const expectedSearch = ['自动选择', 'DeepSeek Search API', 'DeepSeek 服务端搜索', ...searchIds
+      .filter(id => id === 'ollama-cloud-search' || id === 'exa')
+      .map(id => id === 'exa' ? 'Exa' : 'Ollama Cloud')]
+    expect(await entries(searchMenu)).toEqual(expectedSearch)
     expect(await entries(fetchMenu)).toEqual(['本机直接获取', 'DeepSeek Fetch API', 'Ollama Cloud'])
     expect(await settingsDocument()).not.toContain('searchProvider:')
-    // The page fixes the menu order itself; the Loader imports plugins concurrently, so the
-    // Host's registration order is not the YAML row order and only its membership is checked here.
-    const hostWeb = scaffold.ctx.get('web') as { listProviders(): Record<'search' | 'fetch', { id: string }[]> } | undefined
-    expect(hostWeb?.listProviders().search.map(provider => provider.id).sort())
-      .toEqual(['deepseek-official', 'deepseek-search-api', 'ollama-cloud-search'])
     // Automatic selection states which provider the Host runs for each model and shows no provider panel.
     expect(await searchSection.getByText(
       '跟随当前会话的模型：DeepSeek 模型使用 DeepSeek 服务端搜索，搜索不按次收费；其他模型使用 DeepSeek Search API。', { exact: true },
@@ -275,7 +281,7 @@ describe('web e2e: plugin configuration pages', () => {
     await openPage(panel, '网页搜索与获取')
     expect(await searchMenu.textContent()).toBe('DeepSeek 服务端搜索')
     expect(await messagesEndpoint.inputValue()).toBe('https://messages.test/anthropic/v1')
-    expect(await entries(searchMenu)).toEqual(['自动选择', 'DeepSeek Search API', 'DeepSeek 服务端搜索', 'Ollama Cloud'])
+    expect(await entries(searchMenu)).toEqual(expectedSearch)
     expect(await save.isDisabled()).toBe(true)
     expect(await settingsDocument()).toContain('searchProvider: deepseek-official')
     await choose(searchMenu, 'DeepSeek Search API')
@@ -461,6 +467,7 @@ describe('web e2e: plugin configuration pages', () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-plugin-config-write'))
     const panel = await openPlugins()
     await openPage(panel, '终端')
+    expect(await panel.getByText('限制每条命令最多能跑多久、最多输出多少内容。', { exact: true }).count()).toBe(1)
     const entry = [...scaffold.ctx.loader.entries()].find(row => row.options.id === 'bash-sandbox')!
     const fiber = entry.fiber
 

@@ -7,15 +7,8 @@
 
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { BundleInfo } from '@deepseek-ai/dsh-api-remotes/client'
-import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 
-/** The view the page asks a configuration entry for. */
-export interface PluginConfigViewProps {
-  /** `summary` renders the one-liner alone, as text or inline nodes; `page` renders the form with its save control. */
-  readonly view: 'summary' | 'page'
-  /** Host-owned configuration values and write actions for this page's entry. */
-  readonly form?: ConfigPageForm | undefined
-}
+export type { ConfigPageForm, PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-settings/client'
 
 /** One row of a bundle as a detail contribution sees it. */
 export interface PluginRowRef {
@@ -311,48 +304,16 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'plugins.tab': { kind: 'list'; scope: 'root'; owner: PluginTabProps }
     /** Optional guidance after the user enables a bundle from the list, keyed by npm package name. */
     'plugins.bundle.activation': { kind: 'keyed'; scope: 'root'; owner: PluginActivationOwnerProps }
-    /**
-     * One official plugin the Plugins page lists in its Official group after
-     * the official bundles: `label` is the card's title and `order` its place.
-     * The page renders the entry as the card's one-liner (`view: 'summary'`)
-     * and, once the card is opened, as the body of the plugin's own page
-     * (`view: 'page'`). OCCUPIED by the official settings pages, one companion
-     * package per host-plane namespace; a bundle's configuration belongs in
-     * `plugins.bundle.config` or `plugins.row.config` instead.
-     */
-    'plugins.item': { kind: 'list'; scope: 'root'; owner: PluginConfigViewProps }
     /** Optional feature preview beside the built-in item's identity, keyed by registration id. */
     'plugins.item.preview': { kind: 'keyed'; scope: 'root'; owner: {} }
     /** Optional control shared by a built-in item's card and detail header, keyed by its registration id. */
     'plugins.item.control': { kind: 'keyed'; scope: 'root'; owner: { view: 'sidebar' | 'detail' } }
-    /**
-     * One Shiguredo-built-in plugin the Plugins page lists in its own settings
-     * group after the Experimental group: `label` is the card's title and
-     * `order` its place. The page renders the entry as the card's one-liner
-     * (`view: 'summary'`) and, once opened, as the body of its page
-     * (`view: 'page'`), exactly like `plugins.item`.
-     */
-    'plugins.shiguredo': { kind: 'list'; scope: 'root'; owner: PluginConfigViewProps }
-    /**
-     * A bundle's own configuration, keyed by the bundle's package name and
-     * rendered on the bundle's page between its description and its rows
-     * (`view: 'page'` only).
-     */
-    'plugins.bundle.config': { kind: 'keyed'; scope: 'root'; owner: PluginConfigViewProps }
     /**
      * Additional settings for a bundle, after its own configuration and before
      * its component rows. Entries receive the bundle subject and render null
      * when they have no settings for it.
      */
     'plugins.bundle.settings': { kind: 'list'; scope: 'root'; owner: PluginDetailProps }
-    /**
-     * The configuration of one row a bundle declares, keyed by
-     * `<package name>#<row id>` with the row id as the bundle's patch declares
-     * it: the row on the bundle's page gains a configure control that opens
-     * the entry's page, headed by the plugin's display title and description.
-     * An absent description falls back to the entry's `view: 'summary'`.
-     */
-    'plugins.row.config': { kind: 'keyed'; scope: 'root'; owner: PluginConfigViewProps }
     /**
      * Controls at the head of a detail page, before the page's own switch and
      * uninstall, rendered with the page's subject. An entry renders null for a
@@ -372,12 +333,4 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      */
     'plugins.detail.section': { kind: 'list'; scope: 'root'; owner: PluginDetailProps }
   }
-}
-
-/** Reactive page values and commands supplied by the configuration page owner. */
-export interface ConfigPageForm {
-  /** Accepted Host values; refreshed by the page owner. */
-  readonly state: ConfigFormSnapshot<Record<string, unknown>>
-  /** Submit all field edits together with the revision the editor read. */
-  readonly mutate: ConfigForm<Record<string, unknown>>['mutate']
 }

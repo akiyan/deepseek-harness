@@ -182,6 +182,9 @@ describe('web e2e: plugin manager', () => {
       expect((await geometry()).width).toBe(scrolling.width)
       const searchHeight = await search.evaluate(element => element.parentElement?.getBoundingClientRect().height)
       await probe.setViewportSize({ width: 390, height: 480 })
+      // The shell can switch to its drawer after the plugin list enters mobile layout.
+      await probe.locator('[data-sidebar-drawer]').waitFor({ state: 'attached' })
+      await expect.poll(() => navigation.evaluate(element => element.hasAttribute('data-mobile'))).toBe(true)
       const body = probe.locator('[data-plugin-body]')
       const mobileSearchTop = await searchTop()
       await expect.poll(dividerVisible).toBe(false)

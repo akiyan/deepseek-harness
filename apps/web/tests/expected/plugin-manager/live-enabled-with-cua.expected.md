@@ -25,6 +25,10 @@
   - heading "时雨堂内置插件设置" [level=2]
   - button "使用 Ollama Cloud 的网页搜索与页面获取"
   - button "Git 推送防护"
+  - heading "akiyan内置插件设置" [level=2]
+  - button "Exa 搜索设置"
+  - button "建议下一条消息"
+  - button "移动设备上的回车键"
 - separator "调整插件侧边栏宽度"
 - heading "@fixture/bundle" [level=3]
 - text: v0.0.1

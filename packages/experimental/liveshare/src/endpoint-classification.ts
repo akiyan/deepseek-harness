@@ -121,6 +121,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'desktopFiles/open': 'owner-only', // owner opens or reveals a Host path on the desktop
   'session/search': 'owner-only', // owner searches across Sessions
   'session/selectModel': 'owner-only', // owner selects a Session model
+  'session/suggestPrompt': 'owner-only', // only the owner can start auxiliary inference for the Session
   'session/updateQueue': 'owner-only', // owner edits queued input
   'session/resumeQueue': 'owner-only', // owner resumes queued input
   'desktopFiles/applications': 'owner-only', // owner lists a Host file's desktop applications

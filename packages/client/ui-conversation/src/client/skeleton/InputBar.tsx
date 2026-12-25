@@ -20,8 +20,8 @@ import type {} from '@deepseek-ai/dsh-goal/client'
 // The `imageLimits` projection key merge (intake pre-check) arrives with the
 // wire types: apiproxy's sessions contract declares it, and client-runtime's
 // api-remotes import already places it in every client program.
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { ComposerBarProps, inputBarChildren } from '../contract/slots.ts'
+import type { InjectFace, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { ComposerBarProps, InputBarInjected, inputBarChildren } from '../contract/slots.ts'
 import { DraftEditor } from '../input/editor/DraftEditor.tsx'
 import {
   focusDraftEditor, installDraftFilePicker, installDraftKeyboardDismissal, installDraftKeymap, installDraftWheel,
@@ -32,17 +32,19 @@ import { attachmentErrorText, imageSizeText } from '../image-labels.ts'
 import { IMAGE_MEDIA_TYPES, isImageMediaType } from '../service.ts'
 import { ContextMeter } from './ContextMeter.tsx'
 import { observeControlRow } from './control-row-layout.ts'
+import { usePromptSuggestion } from './use-prompt-suggestion.ts'
 import css from './InputBar.module.css'
 
-export type InputBarProps = ComposerBarProps<keyof typeof inputBarChildren>
+export type InputBarProps = ComposerBarProps<keyof typeof inputBarChildren> & InjectFace<InputBarInjected>
 
 export const InputBar = memo(function InputBar({
   useSession, useInput, inputActions, keyboard, addFiles, removeAttachment, resolveDraftAttachments,
   retryFileUpload, registerFileIntake,
   toggleCommandMenu, stop, retry, resumeQueue, t,
   renderSlot, renderSlotChain, useBusyEnter, useFileUploads, useNotices, useLexicon, useMenuLauncher, useStopShortcut,
+  requestPromptSuggestion, useMobileEnterSends, usePromptSuggestionsEnabled, useTriggerMenu, isPromptTriggerMenuOpen,
   useAccess, useMobile, useDocumentPortal,
-  useProjection, sessionId, variant, occurrence, disabled: inert = false, blocked,
+  useProjection, sessionId, variant, occurrence, disabled: inert = false, blocked, pendingInteraction = false,
   workspacePickerOpen = false, onRequestWorkspace,
   placeholder, accessory,
 }: InputBarProps) {
@@ -51,17 +53,23 @@ export const InputBar = memo(function InputBar({
   const busyEnter = useBusyEnter(s => s)
   const stopKeys = useStopShortcut(keys => keys)
   const mobile = useMobile()
+  const mobileEnterSends = useMobileEnterSends(value => value)
+  const plainEnterInsertsNewline = mobile && !mobileEnterSends
+  const mobileEnterKeyHint = mobileEnterSends ? 'send' : 'enter'
   const Portal = useDocumentPortal()
   // A page whose access snapshot excludes prompting, stopping, or uploading to this Session is offered
   // no Send, no Stop, or no file intake rather than a disabled control. `useAccess` is undefined only
   // without a Session, where the bar is an inert placeholder with no keyboard, stop, or file intake.
   const promptDenied = useAccess('session/prompt') === false
+  const suggestionDenied = useAccess('session/suggestPrompt') === false
   const cancelDenied = useAccess('session/cancel') === false
   const uploadDenied = useAccess('fileUploads/upload') === false
   const resumeQueueDenied = useAccess('session/resumeQueue') === false
   const stopAction = cancelDenied ? undefined : stop
   void useLexicon // hook seat stays bound by the inject compartment; text-ref decoration rides the shell's editor transforms
   const commandMenuOpen = useMenuLauncher(source => source === 'command')
+  const triggerMenuOpen = useTriggerMenu(menu => menu.open)
+  const promptSuggestionsEnabled = usePromptSuggestionsEnabled(enabled => enabled)
   const [activity, setActivity] = useState(false)
   const [resumingQueue, setResumingQueue] = useState(false)
   useEffect(() => { setActivity(false) }, [sessionId])
@@ -74,7 +82,9 @@ export const InputBar = memo(function InputBar({
       && typeof message.source === 'object' && message.source !== null && 'kind' in message.source
       && message.source.kind === 'user') ?? false)
   const historyOpen = useSession(s => s.openState === 'open') ?? false
+  const completedSuggestionTurn = useProjection('promptSuggestionTurn')
   const submissionPending = useSession(s => s.pendingSubmissions.length > 0) ?? false
+  const blank = useSession(s => s.blank) ?? true
   const subagent = useSession(s => s.subagent) ?? null
   const removed = useSession(s => s.removed) ?? false
   // Plan mode swaps the composer placeholder (the projection is the folded
@@ -163,6 +173,17 @@ export const InputBar = memo(function InputBar({
   const steeringAvailable = subagent === null || subagent.address.mode === 'continuable'
   const canSteerQueue = !locked && !machineBusy && !commandMenuOpen && empty && running && steeringAvailable
     && input.queue.length > 0
+
+  const suggestionSeat = promptSuggestionsEnabled && requestPromptSuggestion !== undefined
+    && sessionId !== undefined && occurrence === 'main' && variant === 'composer' && !blank && subagent === null
+    && editable && !promptDenied && !suggestionDenied && !pendingHumanInput && !submissionPending
+    && !pendingInteraction && input.phase === 'plain' && input.attachmentIds.length === 0 && input.queue.length === 0
+    ? {
+      keyboard, actions: inputActions, request: requestPromptSuggestion,
+      draftRev: input.draftRev, ready: draft === '' && !triggerMenuOpen, isTriggerMenuOpen: isPromptTriggerMenuOpen,
+    }
+    : null
+  const suggestion = usePromptSuggestion(sessionId, historyOpen ? completedSuggestionTurn : undefined, suggestionSeat, running)
 
   useEffect(() => {
     if (input === undefined || inputActions === undefined) return
@@ -278,12 +299,14 @@ export const InputBar = memo(function InputBar({
   // The keymap handlers read live bar state through this ref so the editor
   // registration survives re-renders without re-arming per keystroke.
   const gate = useRef({
-    locked, machineBusy, canSteerQueue, running, steeringAvailable, busyEnter,
+    locked, machineBusy, canSteerQueue, running, steeringAvailable, busyEnter, plainEnterInsertsNewline,
     intakeFiles, uploadsPending, uploadsHeldText, showToast, canAcceptDrop,
+    acceptPromptSuggestion: suggestion.accept, discardPromptSuggestion: suggestion.discard,
   })
   gate.current = {
-    locked, machineBusy, canSteerQueue, running, steeringAvailable, busyEnter,
+    locked, machineBusy, canSteerQueue, running, steeringAvailable, busyEnter, plainEnterInsertsNewline,
     intakeFiles, uploadsPending, uploadsHeldText, showToast, canAcceptDrop,
+    acceptPromptSuggestion: suggestion.accept, discardPromptSuggestion: suggestion.discard,
   }
 
   useEffect(() => {
@@ -492,6 +515,7 @@ export const InputBar = memo(function InputBar({
           editor={editor}
           scrollRef={scrollRef}
           editable={editable}
+          enterKeyHint={mobile ? mobileEnterKeyHint : undefined}
           editorDisabled={editorDisabled}
           phase={input?.phase ?? 'inert'}
           placeholderText={placeholderText}
@@ -503,6 +527,21 @@ export const InputBar = memo(function InputBar({
           onWorkspaceKeyDown={onWorkspaceKeyDown}
           hint={hint}
           showPlaceholder={draft === '' && attachments.length === 0 && !claimActive}
+          suggestion={suggestion.text === null ? null : {
+            text: suggestion.text,
+            label: t('suggestion.insert'),
+            tab: t('suggestion.tab'),
+            tap: t('suggestion.tap'),
+            announce: t('suggestion.announce'),
+            onAccept: () => {
+              if (suggestion.accept() && editor !== null) focusDraftEditor(editor, revealSelection)
+            },
+            onDismiss: () => {
+              if (!suggestion.discard()) return false
+              if (editor !== null) focusDraftEditor(editor, revealSelection)
+              return true
+            },
+          }}
         />
         <div ref={rowRef} className={css.row}>
           <div className={css.tools} hidden={activity}>

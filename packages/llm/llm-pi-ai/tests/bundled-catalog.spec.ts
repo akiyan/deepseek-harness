@@ -6,15 +6,16 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { resolveProfiles } from '../src/config.ts'
 import { BUNDLED_PROVIDERS, bundledModel, bundledProvider } from '../src/bundled-catalog.ts'
 import { assemble } from './assemble.ts'
 import { memoryAuth } from './auth-double.ts'
-import { closeMockServers, mockServer } from './mock-server.ts'
+import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
 
 const KEY_ENV = 'PI_TEST_KEY'
+const contexts: Context[] = []
 
 beforeEach(() => {
   vi.stubEnv(KEY_ENV, 'test-key')
@@ -22,12 +23,13 @@ beforeEach(() => {
 
 afterEach(async () => {
   vi.unstubAllEnvs()
-  await closeMockServers()
+  await Promise.all([closeMockServers(), ...contexts.splice(0).map(ctx => ctx.fiber.dispose())])
 })
 
 /** A context with the runtime mounted, for `listModels`/`resolveModelInfo` reads. */
 async function harness(profiles: LlmPiAi.Options): Promise<Context> {
   const ctx = new Context()
+  contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(LlmPiAi, profiles)
   return ctx
@@ -199,9 +201,10 @@ describe('bundled catalog', () => {
     const bundle = bundledProvider('ollama-cloud')!
     const descriptor = bundledModel('ollama-cloud', bundle, {
       id: 'plain-completion', name: 'Plain Completion', contextWindow: 8_192, maxTokens: 1_024,
-      input: ['text'] as const, reasoning: false, supportsOff: false,
+      input: ['text'] as const,
     })
 
+    expect(descriptor.reasoning).toBe(false)
     expect(descriptor.thinkingLevelMap).toBeUndefined()
   })
 
@@ -362,6 +365,7 @@ describe('bundled catalog', () => {
       auth: memoryAuth(),
     })
     const ctx = new Context()
+    contexts.push(ctx)
     await ctx.plugin(LlmRuntime)
     ctx.llm.registerAdapter(['ollama-cloud'], adapter)
 
@@ -377,5 +381,82 @@ describe('bundled catalog', () => {
     // is what it reached.
     expect(result.finish.kind).toBe('error')
     expect(server.paths).toEqual(['/v1/responses'])
+  })
+})
+
+describe('bundled Sakura AI Engine route', () => {
+  const SAKURA = 'sakura-ai-engine'
+  const common = ['low', 'medium', 'high']
+  const withOff = ['off', ...common]
+  const vision = ['text', 'image']
+  const models = [
+    { id: 'gpt-oss-120b', contextWindow: 131_072, input: ['text'], efforts: common },
+    { id: 'preview/DeepSeek-V4.1-Flash-1017', contextWindow: 1_048_575, input: vision, efforts: ['off', 'low', 'high', 'xhigh', 'max'] },
+    { id: 'preview/GLM-5.3-Flash', contextWindow: 1_048_575, input: vision, efforts: common },
+    { id: 'preview/Kimi-K2.7-Code', contextWindow: 262_144, input: vision, efforts: common },
+    { id: 'preview/Qwen3.6-35B-A3B', contextWindow: 262_144, input: vision, efforts: withOff },
+    { id: 'preview/gemma-4-31B-it', contextWindow: 262_144, input: vision, efforts: withOff },
+  ]
+
+  /** Send one user turn to a mock Chat Completions endpoint and return the request body. */
+  async function sentBody(model: string, reasoningEffort?: string, path = '/v1'): Promise<unknown> {
+    const server = await mockServer([{ events: textEvents }])
+    const ctx = await harness({ providers: { [SAKURA]: { apiKeyEnv: KEY_ENV, baseURL: server.url + path } } })
+    const result = await assemble(ctx, {
+      provider: SAKURA,
+      model,
+      messages: [createUserMessage({
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'user' },
+      })],
+      ...reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(reasoningEffort), maxTokens: 1024 },
+    })
+    expect(result.finish.kind).toBe('stop')
+    expect(server.paths).toEqual([`${path}/chat/completions`])
+    return server.requests[0]
+  }
+
+  it('resolves a profile that names only a credential to the service endpoint', async () => {
+    const resolved = resolveProfiles({ [SAKURA]: { apiKeyEnv: KEY_ENV } }).get(SAKURA)!
+
+    expect(resolved.catalogError).toBeUndefined()
+    expect(resolved.modelErrors.size).toBe(0)
+    expect(resolved.api).toBe('openai-completions')
+    expect(resolved.baseURL).toBe('https://api.ai.sakura.ad.jp/v1')
+    const ctx = await harness({ providers: { [SAKURA]: { apiKeyEnv: KEY_ENV } } })
+    expect(ctx.llm.listProviders()).toContainEqual({ id: SAKURA, name: 'Sakura AI Engine' })
+  })
+
+  it('lists only the models that accept tools, with their published capacities', async () => {
+    const ctx = await harness({ providers: { [SAKURA]: { apiKeyEnv: KEY_ENV } } })
+    const listed = (await ctx.llm.listModels(SAKURA)).map(model => model.id)
+
+    expect(listed.sort()).toEqual(models.map(model => model.id).sort())
+    for (const { id, contextWindow, input, efforts } of models) {
+      const info = await ctx.llm.resolveModelInfo(SAKURA, id)
+      expect(info.context?.contextWindow).toBe(contextWindow)
+      expect(info.inputModalities).toEqual(input)
+      expect(info.reasoning?.efforts.map(effort => effort.id)).toEqual(efforts)
+    }
+  })
+
+  it.each(models)('sends $id with its default and every offered reasoning effort', async ({ id, efforts }) => {
+    const body = await sentBody(id)
+    expect(body).toMatchObject({ model: id, max_tokens: 32_000 })
+    expect(body).not.toHaveProperty('max_completion_tokens')
+    if (efforts.includes('off')) expect(body).toHaveProperty('reasoning_effort', 'none')
+    else expect(body).not.toHaveProperty('reasoning_effort')
+
+    for (const effort of efforts) {
+      const selected = await sentBody(id, effort)
+      expect(selected).toMatchObject({ model: id, max_tokens: 1024, reasoning_effort: effort === 'off' ? 'none' : effort })
+      expect(selected).not.toHaveProperty('max_completion_tokens')
+    }
+  })
+
+  it.each(['deepseek.com', 'gateway.ai.cloudflare.com'])('keeps Sakura reasoning fields through a proxy path naming %s', async (hint) => {
+    const body = await sentBody('preview/DeepSeek-V4.1-Flash-1017', 'off', `/proxy/${hint}/v1`)
+    expect(body).toHaveProperty('reasoning_effort', 'none')
+    expect(body).not.toHaveProperty('thinking')
   })
 })

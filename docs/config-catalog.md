@@ -242,6 +242,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
 - `source`: [`packages/api/session-controller/src/index.ts`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
@@ -251,6 +252,10 @@ export interface Config {
   readonly nativeOpen?: never
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /** Whether the Host may request a suggestion on the final reply's route. Defaults to true; the Loader supplies a live reference. */
+  readonly promptSuggestionsEnabled?: boolean | Volatile<boolean>
+  /** End-to-end suggestion deadline in milliseconds. Defaults to 3000. */
+  readonly promptSuggestionTimeoutMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-session-controller -->
@@ -6669,6 +6674,32 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-web-search-deepseek -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-web-search-exa -->
+<a id="deepseek-aidsh-web-search-exa"></a>
+
+## `@deepseek-ai/dsh-web-search-exa`
+
+- `inject`: `web`
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/web/web-search-exa/src/index.ts`](../packages/web/web-search-exa/src/index.ts)
+
+```ts config-catalog
+/** Live Exa request settings; keys are stored separately in the credential store. */
+export interface Config {
+  /** Default result count when a request supplies no bound (1–100). */
+  maxResults: Volatile<number>
+  /** REST API base; authenticated requests append /search. */
+  baseURL: Volatile<string>
+  /** Anonymous Streamable HTTP MCP endpoint; enables the advanced tool when tools is omitted. */
+  mcpURL: Volatile<string>
+  /** Total search deadline in milliseconds, including credential lookup and MCP initialization. */
+  timeoutMs: Volatile<number>
+  /** Maximum decoded bytes per HTTP response. */
+  maxResponseBytes: Volatile<number>
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-web-search-exa -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-webhook-github -->
 <a id="deepseek-aidsh-webhook-github"></a>
 
@@ -6868,6 +6899,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-settings-shell` | — | [`packages/client/ui-settings-shell/src/index.ts`](../packages/client/ui-settings-shell/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-subagent` | — | [`packages/client/ui-settings-subagent/src/index.ts`](../packages/client/ui-settings-subagent/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-web-search` | — | [`packages/client/ui-settings-web-search/src/index.ts`](../packages/client/ui-settings-web-search/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-settings-web-search-exa` | — | [`packages/client/ui-settings-web-search-exa/src/index.ts`](../packages/client/ui-settings-web-search-exa/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-settings-web-search-ollama` | — | [`packages/client/ui-settings-web-search-ollama/src/index.ts`](../packages/client/ui-settings-web-search-ollama/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-shortcuts` | — | [`packages/client/ui-shortcuts/src/index.ts`](../packages/client/ui-shortcuts/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-sidebar` | — | [`packages/client/ui-sidebar/src/index.ts`](../packages/client/ui-sidebar/src/index.ts) |

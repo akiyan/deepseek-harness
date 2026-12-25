@@ -53,6 +53,7 @@
       - option "qwen-token-plan-individual"
       - option "qwen-token-plan-individual-cn"
       - option "radius"
+      - option "sakura-ai-engine"
       - option "together"
       - option "vercel-ai-gateway"
       - option "xai"

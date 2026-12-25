@@ -3,11 +3,10 @@ import type { MouseEvent, RefObject } from 'react'
 import type { LexicalEditor } from 'lexical'
 import { $getRoot } from 'lexical'
 import { focusWithoutRing, isMobileDevice } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { ComposerKeyboard } from '../../contract/draft-editor.ts'
+import { DRAFT_SUBMITTED_TAG, type ComposerKeyboard } from '../../contract/draft-editor.ts'
 import type { BusyEnterBehavior } from '../../contract/composer-submission.ts'
 import { resolveSubmitMode } from '../submission-policy.ts'
 import { registerComposerKeymap } from './keymap.ts'
-import { DRAFT_SUBMITTED_TAG } from './runtime.ts'
 
 /**
  * Transfer mobile editor focus after a submission empties the draft.
@@ -34,12 +33,15 @@ interface DraftViewGate {
   running: boolean
   steeringAvailable: boolean
   busyEnter: BusyEnterBehavior
+  plainEnterInsertsNewline: boolean
   intakeFiles: (files: readonly File[], directories?: ReadonlySet<File>) => void
   uploadsPending: boolean
   /** Toast text explaining why pending uploads hold the send. */
   uploadsHeldText: string
   showToast: (text: string) => void
   canAcceptDrop: boolean
+  acceptPromptSuggestion: () => boolean
+  discardPromptSuggestion: () => boolean
 }
 
 /**
@@ -132,15 +134,21 @@ export function installDraftKeymap(
 ): () => void {
   return registerComposerKeymap(editor, {
     arbitrate: (key, composing) => keyboard.arbitrate(key, composing),
+    isRecallingPrompt: () => keyboard.isRecallingPrompt?.() === true,
+    recallHistory: (direction) => {
+      const g = gate.current
+      if (g.locked || g.machineBusy || !keyboard.recallHistory(direction)) return false
+      g.discardPromptSuggestion()
+      return true
+    },
+    acceptPromptSuggestion: () => gate.current.acceptPromptSuggestion(),
+    discardPromptSuggestion: () => gate.current.discardPromptSuggestion(),
     space: () => {
       if (gate.current.machineBusy || gate.current.locked) return false
       return keyboard.space()
     },
     dismissPopup: () => { keyboard.dismissPopup() },
-    recallHistory: (direction) => {
-      if (gate.current.machineBusy || gate.current.locked) return false
-      return keyboard.recallHistory(direction)
-    },
+    plainEnterInsertsNewline: () => gate.current.plainEnterInsertsNewline,
     canSubmit: () => !gate.current.locked && !gate.current.machineBusy,
     submit: (accelerated) => {
       const g = gate.current
